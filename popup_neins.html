@@ -221,9 +221,13 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:'Preten
 // PROXY 결정 (HTTPS 환경)
 var _proto = (window.location.protocol === 'https:' ? 'https:' : 'http:');
 var _host = window.location.hostname;
+/* 폴백을 https://…nip.io 로 바꿨다 (2026-10-26)
+   예전 폴백은 http://168.107.15.68:5050 으로 앱 포트를 직접 때렸다.
+   그 포트는 nginx 만 쓰도록 외부에서 닫을 예정이라 직접 호출은 끊긴다.
+   HTTPS 페이지에서 http 주소를 부르면 어차피 혼합콘텐츠로도 막힌다. */
 var PROXY = (_host.indexOf('nip.io') > -1)
   ? _proto + '//' + _host
-  : (window.opener && window.opener.PROXY) || 'http://168.107.15.68:5050';
+  : (window.opener && window.opener.PROXY) || 'https://168-107-15-68.nip.io';
 
 // 등급 색상
 var GRADE_COLORS = {

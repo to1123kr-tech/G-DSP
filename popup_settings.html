@@ -472,7 +472,8 @@ function testApi(key){
     });
 
   } else if(key === 'vworld'){
-    var proxyBase = localStorage.getItem('gdsp_crawl_server') || 'http://168.107.15.68:5050';
+    /* 폴백을 https://…nip.io 로 바꿨다 (2026-10-26) — 앱 포트(5050) 직접 호출은 닫는다 */
+    var proxyBase = localStorage.getItem('gdsp_crawl_server') || 'https://168-107-15-68.nip.io';
     var vwUrl = 'https://api.vworld.kr/req/address?service=address&request=getAddress&version=2.0&crs=epsg:4326&point=126.978,37.566&type=both&key='+apiKey;
     fetch(proxyBase+'/api/proxy?url='+encodeURIComponent(vwUrl))
     .then(function(r){ return r.json(); })
