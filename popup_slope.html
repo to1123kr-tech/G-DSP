@@ -2289,14 +2289,20 @@ function ngiiStart(){
   if(!addr){ _ngiiMsg('지번을 입력하세요','#f87171'); return; }
   if(!NGII.purpose1 || !NGII.purpose2){ _ngiiMsg('사용 목적을 선택하세요','#f87171'); return; }
   /* ★ 이 클릭 안에서 폴더 권한을 미리 확보한다.
-     다운로드가 끝난 시점은 '사용자 제스처'가 아니라 권한 요청이 거부된다(실측). */
+     다운로드가 끝난 시점은 '사용자 제스처'가 아니라 권한 요청이 거부된다(실측).
+     [2026-12-15] mode를 readwrite로 올림 — 받기 전에 폴더를 비우기 위해. */
   if(FSA.dir && FSA.supported){
     try{
-      FSA.dir.queryPermission({mode:'read'}).then(function(st){
-        if(st!=='granted'){
-          FSA.dir.requestPermission({mode:'read'}).then(function(st2){ _fsaSyncUI(st2); });
-        }
-      });
+      FSA.dir.queryPermission({mode:'readwrite'}).then(function(st){
+        if(st==='granted') return st;
+        return FSA.dir.requestPermission({mode:'readwrite'}).then(function(st2){ _fsaSyncUI(st2); return st2; });
+      }).then(function(st){
+        if(st!=='granted') return;
+        /* ★ 받기 직전에 기존 지형도를 치운다 — INNORIX "덮어쓰시겠습니까?" 방지 */
+        return fsaClearDEM().then(function(n){
+          if(n>0){ toast('지형도 폴더 정리 — '+n+'개 삭제','ok'); }
+        });
+      }).catch(function(){});
     }catch(e){}
   }
   NGII._startedAt=Date.now();   /* 이 시각 이후 저장된 파일만 '새 파일'로 인정 */
@@ -2397,7 +2403,7 @@ function _idbGet(k){
 /* ── 폴더 한 번 허용 (사용자 클릭 안에서만 호출 가능) ── */
 function fsaPickFolder(){
   if(!FSA.supported){ _ngiiMsg('이 브라우저는 폴더 자동읽기를 지원하지 않아요 (크롬·엣지 권장)','#fbbf24'); return; }
-  window.showDirectoryPicker({ id:'gdsp_dem', mode:'read', startIn:'downloads' })
+  window.showDirectoryPicker({ id:'gdsp_dem', mode:'readwrite', startIn:'downloads' })
     .then(function(h){
       FSA.dir=h;
       _fsaSyncUI('granted');
@@ -2418,7 +2424,7 @@ function fsaPickFolder(){
 /* 사용자 클릭 안에서 권한 재요청 (버튼용) */
 function fsaGrantNow(){
   if(!FSA.dir){ fsaPickFolder(); return; }
-  FSA.dir.requestPermission({mode:'read'}).then(function(st){
+  FSA.dir.requestPermission({mode:'readwrite'}).then(function(st){
     _fsaSyncUI(st);
     if(st==='granted'){ _ngiiMsg('✅ 폴더 권한 확인됨 — 자동 열기 준비 완료','#4ade80'); }
     else { _ngiiMsg('권한이 거부됐어요 — [폴더 연결]로 다시 골라주세요','#f87171'); }
@@ -2431,7 +2437,7 @@ function _fsaRestore(){
   return _idbGet('demDir').then(function(h){
     if(!h) return null;
     FSA.dir=h;
-    return h.queryPermission({mode:'read'}).then(function(st){
+    return h.queryPermission({mode:'readwrite'}).then(function(st){
       _fsaSyncUI(st);
       return st==='granted' ? h : null;
     });
@@ -2440,12 +2446,63 @@ function _fsaRestore(){
 /* 권한이 prompt면 클릭 안에서 다시 요청 */
 function _fsaEnsure(){
   if(!FSA.dir) return Promise.resolve(null);
-  return FSA.dir.queryPermission({mode:'read'}).then(function(st){
+  return FSA.dir.queryPermission({mode:'readwrite'}).then(function(st){
     if(st==='granted') return FSA.dir;
-    return FSA.dir.requestPermission({mode:'read'}).then(function(st2){
+    return FSA.dir.requestPermission({mode:'readwrite'}).then(function(st2){
       return st2==='granted' ? FSA.dir : null;
     });
   }).catch(function(){ return null; });
+}
+
+/* ── ★ 폴더 비우기 (2026-12-15 추가) ──
+   INNORIX가 같은 이름의 파일을 만나면 "덮어쓰시겠습니까?"를 띄우고 거기서 멈춘다.
+   받기 직전에 지형도 산출물만 치워서 그 창이 아예 안 뜨게 한다.
+
+     지우는 것   : .dxf  .xml          ← 수치지형도 다운로드 산출물
+     안 지우는 것: 그 외 확장자, 하위 폴더  ← 엉뚱한 파일 보호
+
+   권한이 readwrite가 아니면 조용히 0을 돌려준다.
+   "받는 것"이 우선이므로 비우기가 실패해도 다운로드를 막지 않는다. */
+function fsaClearDEM(){
+  if(!FSA.supported || !FSA.dir) return Promise.resolve(0);
+  return FSA.dir.queryPermission({mode:'readwrite'}).then(function(st){
+    if(st!=='granted'){ console.log('[FSA] 쓰기 권한 없음 — 폴더 비우기 건너뜀'); return 0; }
+    return (async function(){
+      /* 돌면서 지우면 순회가 깨진다 → 이름을 먼저 모으고 나서 지운다 */
+      var names=[];
+      for await (var ent of FSA.dir.values()){
+        if(ent.kind!=='file') continue;
+        if(!/\.(dxf|xml)$/i.test(ent.name)) continue;
+        names.push(ent.name);
+      }
+      var n=0;
+      for(var i=0;i<names.length;i++){
+        try{ await FSA.dir.removeEntry(names[i]); n++; }
+        catch(e){ console.log('[FSA] 삭제 실패: '+names[i], e); }
+      }
+      if(n) console.log('[FSA] 지형도 폴더 비움 — '+n+'개 삭제');
+      return n;
+    })();
+  }).catch(function(e){ console.log('[FSA] 폴더 비우기 건너뜀', e); return 0; });
+}
+
+/* 버튼용 — 손으로 비울 때. 몇 개를 지우는지 먼저 알려주고 확인받는다. */
+function fsaClearNow(){
+  if(!FSA.dir){ _ngiiMsg('폴더가 연결되어 있지 않아요','#fbbf24'); return; }
+  FSA.dir.requestPermission({mode:'readwrite'}).then(function(st){
+    if(st!=='granted'){ _ngiiMsg('쓰기 권한이 없어요 — [폴더 바꾸기]로 다시 골라주세요','#f87171'); return; }
+    return (async function(){
+      var c=0;
+      for await (var ent of FSA.dir.values()){
+        if(ent.kind==='file' && /\.(dxf|xml)$/i.test(ent.name)) c++;
+      }
+      if(!c){ _ngiiMsg('이미 비어 있어요','#94a3b8'); return; }
+      if(!confirm('지형도 폴더의 DXF·XML '+c+'개를 지웁니다.\n계속할까요?')) return;
+      var n=await fsaClearDEM();
+      _ngiiMsg('🧹 '+n+'개 삭제했어요','#4ade80');
+      toast('지형도 폴더 비움 — '+n+'개','ok');
+    })();
+  }).catch(function(){ _ngiiMsg('폴더 비우기에 실패했어요','#f87171'); });
 }
 
 /* ── 폴더에서 DXF 찾기 ──
@@ -3028,7 +3085,8 @@ function _fsaSyncUI(state){
   } else if(nm && state!=='denied'){
     box.innerHTML='<div style="display:flex;align-items:center;gap:6px;font-size:10.5px;color:#4ade80">'
       +'<span>✅ 자동 열기 켜짐 · <b>'+nm+'</b> 폴더</span></div>'
-      +'<button class="btn btn-ghost" onclick="fsaPickFolder()" style="margin-top:5px;font-size:11px">폴더 바꾸기</button>';
+      +'<button class="btn btn-ghost" onclick="fsaPickFolder()" style="margin-top:5px;font-size:11px">폴더 바꾸기</button>'
+      +'<button class="btn btn-ghost" onclick="fsaClearNow()" style="margin-top:5px;margin-left:4px;font-size:11px;color:#fca5a5;border-color:#7f1d1d">🧹 폴더 비우기</button>';
   } else {
     box.innerHTML='<div style="font-size:10.5px;color:var(--dim);line-height:1.5;margin-bottom:5px">'
       +'받은 파일을 자동으로 열려면 <b>다운로드\\지형도</b> 폴더를 한 번만 연결하세요.</div>'
