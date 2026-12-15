@@ -80,6 +80,10 @@ body{background:var(--bg);color:var(--txt);height:100vh;overflow:hidden;display:
 .ptab:last-child{border-right:none}
 .ptab:hover{color:var(--txt)}
 .ptab.on{background:var(--panel);color:var(--pri);box-shadow:inset 0 -2px 0 var(--pri)}
+/* [2026-12-15] 다음에 눌러야 할 탭을 깜빡여 알려준다 — "이제 뭘 하지?"로 멈추던 문제 */
+.ptab.next{color:var(--ok);animation:ptabPulse 1.3s ease-in-out infinite}
+.ptab.next::after{content:'●';font-size:7px;margin-left:4px;vertical-align:middle}
+@keyframes ptabPulse{0%,100%{opacity:1}50%{opacity:.4}}
 .pview{display:none;flex-direction:column;flex:1}
 .pview.on{display:flex}
 .side{overflow:hidden}
@@ -239,6 +243,18 @@ canvas.grabbing{cursor:grabbing}
           <button class="btn btn-ghost" onclick="permitFetchDaejang()" style="color:#8ecbff;border-color:#2f4d70">🔍 대장면적 자동조회</button>
           <div id="permDMsg" style="font-size:10px;margin-top:6px;line-height:1.5;color:var(--dim)"></div>
           <div id="permitDaejangList" style="display:none;margin-top:5px"></div>
+        </div>
+
+        <!-- [2026-12-15] 다음 단계 안내 — 확정하고 나면 뭘 눌러야 할지 몰라 멈추던 문제 -->
+        <div id="nextStepBox" style="display:none;border-top:1px solid var(--line);margin-top:10px;padding-top:10px">
+          <div style="font-size:10.5px;color:var(--ok);margin-bottom:7px;line-height:1.5">
+            ✅ 허가지선 확정됐어요 — 다음은 <b>지형도</b>입니다
+          </div>
+          <button class="btn btn-pri" onclick="switchPanel('terrain')"
+            style="background:var(--ok);font-size:12.5px;padding:10px">② 지형도 받으러 가기 →</button>
+          <div style="font-size:10px;color:var(--dim);margin-top:7px;line-height:1.6">
+            위 <b>대장면적 조회</b>·<b>필지별/합침</b>은 나중에 다시 와서 해도 됩니다
+          </div>
         </div>
       </div>
     </div>
@@ -1199,7 +1215,11 @@ function switchPanel(t){
     if(v) v.classList.toggle('on', k===t);
   });
   /* 지형도 탭으로 오면: 허가지선 유무 확인 → 지번 자동 채움 */
-  if(t==='terrain' && typeof ngiiSyncGate==='function') ngiiSyncGate();
+  if(t==='terrain'){
+    /* 안내 역할 끝 — 깜빡임 끄기 */
+    var tb=document.getElementById('ptab-terrain'); if(tb) tb.classList.remove('next');
+    if(typeof ngiiSyncGate==='function') ngiiSyncGate();
+  }
 }
 
 var CAD = { selMode:false, parcels:[], geocoder:null, ready:false, bgOn:false, bgImg:null, bgAlpha:0.6, marker:null };
@@ -1577,7 +1597,16 @@ function _cadBgComputeTiles(){
     function _y(lat){ var r=lat*Math.PI/180; return Math.floor((1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n); }
     var y0=_y(maxLat), y1=_y(minLat);
     if((x1-x0+1)*(y1-y0+1) <= 90 || z<=12){ 
-      var arr=[]; for(var x=x0;x<=x1;x++) for(var y=y0;y<=y1;y++) arr.push({x:x,y:y,z:z}); return arr;
+      var arr=[]; for(var x=x0;x<=x1;x++) for(var y=y0;y<=y1;y++) arr.push({x:x,y:y,z:z});
+      /* ★ [2026-12-15] 화면 중앙에 가까운 타일부터 요청한다.
+         서버 왕복이 느려(빈 응답도 300ms, 타일 1장 cold 800ms) 전부 오길 기다리면
+         한참 빈 화면이다. 가운데부터 채우면 보던 자리가 먼저 떠서 체감이 크게 다르다.
+         받는 총량은 그대로 — 순서만 바꾼다. */
+      var mx=(x0+x1)/2, my=(y0+y1)/2;
+      arr.sort(function(a,b){
+        return ((a.x-mx)*(a.x-mx)+(a.y-my)*(a.y-my)) - ((b.x-mx)*(b.x-mx)+(b.y-my)*(b.y-my));
+      });
+      return arr;
     }
     z--; // 타일 너무 많으면 한 단계 축소
   }
@@ -2082,6 +2111,12 @@ function _updatePermitPanel(nParcel){
   var acs=document.getElementById('areaCorrSec'); if(acs) acs.style.display='';
   if(typeof updateAreaCorrBase==='function') updateAreaCorrBase();
   if(typeof ngiiSyncGate==='function') ngiiSyncGate();   /* 지형도 탭 게이트 해제 */
+
+  /* ★ [2026-12-15] 다음 단계 안내.
+     자동 전환은 일부러 안 한다 — 이 탭에 면적보정·필지별/합침이 남아 있어서
+     그냥 넘겨버리면 사용자가 그걸 건너뛴다. 대신 눈에 띄게 알려주기만 한다. */
+  var ns=document.getElementById('nextStepBox'); if(ns) ns.style.display='';
+  var tb=document.getElementById('ptab-terrain'); if(tb) tb.classList.add('next');
 }
 
 /* 면적보정 섹션 기준면적 안내 — 기존 corrInfo와 겹치지 않게 별도 칸(corrBase) 사용 */
