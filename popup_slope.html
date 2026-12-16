@@ -143,6 +143,15 @@ canvas.grabbing{cursor:grabbing}
 .bin-lbl{width:52px;color:var(--dim)}
 .bin-val{width:44px;text-align:right;color:var(--txt)}
 .result-info{font-size:10px;color:var(--dim);line-height:1.7;margin-top:4px}
+/* [2026-12-16] 절단 — 양쪽 비교 표 */
+.both-tb{width:100%;border-collapse:collapse;font-size:11px;margin-top:2px}
+.both-tb th{color:var(--dim);font-weight:500;text-align:right;padding:3px 2px;font-size:10px}
+.both-tb td{text-align:right;padding:4px 2px;border-top:1px solid rgba(255,255,255,.05);white-space:nowrap}
+.both-tb th:first-child,.both-tb td:first-child{text-align:left}
+.both-tb tr.kp td{color:#4ade80}
+.both-tb tr.rm td{color:#94a3b8}
+.both-tb tr.sm td{font-weight:700;border-top:1px solid var(--line)}
+.both-note{font-size:9.5px;color:var(--dim);line-height:1.6;margin-top:5px}
 </style>
 </head>
 <body>
@@ -425,6 +434,8 @@ canvas.grabbing{cursor:grabbing}
 
     <div class="sec" id="cutSec" style="display:none">
       <div class="sec-t">⑤ 절단선 (영역 제외)</div>
+      <!-- [2026-12-16] 올린 DXF 안에 분할선이 있으면 그걸 그대로 쓴다 (화면에서 다시 그릴 필요 없음) -->
+      <div id="dxfCutBox" style="display:none;margin-bottom:8px"></div>
       <button class="btn btn-pri" id="btnDrawCut" onclick="startDrawCut()" style="background:#3b82f6;margin-bottom:6px">✂ 절단선 그리기</button>
       <div id="cutHint" style="font-size:10px;color:var(--dim);line-height:1.6;margin-bottom:6px">
         경계 위에서 시작 → 점 클릭 →<br>경계 밖에서 더블클릭으로 종료
@@ -502,6 +513,12 @@ canvas.grabbing{cursor:grabbing}
         <div><span class="slope-badge" id="slopeBadge">—</span></div>
       </div>
       <div class="result-info" id="resultInfo"></div>
+    </div>
+    <!-- [2026-12-16] 절단했을 때 양쪽 값을 같이 보여준다 (계산 쪽 · 제외 쪽) -->
+    <div class="sec" id="bothSec" style="display:none">
+      <div class="sec-t">절단 — 양쪽 비교</div>
+      <div id="bothTable"></div>
+      <button class="btn btn-ghost" id="btnSwapSide" onclick="swapCutSide()" style="margin-top:7px;padding:6px;font-size:11px;display:none">↔ 반대쪽으로 계산</button>
     </div>
     <div class="sec" style="flex:1">
       <div class="sec-t">구간별 면적</div>
@@ -622,6 +639,9 @@ function isElevLayer(lay){
 function parseDXF(text){
   var lines = text.split(/\r\n|\n/);
   var contours=[], surveys=[], texts=[], polys=[], waters=[];
+  /* [2026-12-16] 열린 폴리라인 — 사용자 도면의 분할선 후보 (_dxfCutCandidates에서 거름)
+     ⚠ 이름을 lines 로 하면 위의 파일 줄 배열(lines)을 덮어써 파싱이 통째로 죽는다(실측) */
+  var openLines=[];
   var layerStat={};   /* 진단용: 레이어별 폴리라인 수 */
   var i=0, n=lines.length;
 
@@ -690,6 +710,7 @@ function parseDXF(text){
         if(closed2 && cur.pts.length>=3 && !isContourLayer(lay2)){
           polys.push({layer:cur.layer, pts:cur.pts, area:polyArea(cur.pts)});
         }
+        else if(!closed2 && !isContourLayer(lay2)) openLines.push({layer:cur.layer, pts:cur.pts});
       }
       cur=null; return;
     }
@@ -712,6 +733,7 @@ function parseDXF(text){
       if(closed && cur.pts.length>=3 && !isContourLayer(lay)){
         polys.push({layer:cur.layer, pts:cur.pts, area:polyArea(cur.pts)});
       }
+      else if(!closed && !isContourLayer(lay)) openLines.push({layer:cur.layer, pts:cur.pts});
     }
     else if(cur.type==='INSERT' && isElevLayer(cur.layer)){
       surveys.push({x:cur.ix, y:cur.iy, z:(cur.iz||0), val:null});
@@ -787,7 +809,7 @@ function parseDXF(text){
     var top=Object.keys(layerStat).sort(function(a,b){return layerStat[b]-layerStat[a];}).slice(0,15);
     console.log('[DXF] 등고선 0개 — 폴리라인 레이어 상위:', top.map(function(k){return k+'('+layerStat[k]+')';}).join(', '));
   }
-  return {contours:contours, surveys:surveys, polys:polys, waters:waters, layerStat:layerStat};
+  return {contours:contours, surveys:surveys, polys:polys, waters:waters, lines:openLines, layerStat:layerStat};
 }
 
 /* ---------------- 허가지선 자동 감지 ----------------
@@ -816,13 +838,14 @@ function loadFiles(files){
   /* ★ 누적 모드 — 도엽을 여러 번 나눠 올릴 수 있게 기존 것에 더한다.
      기준은 항상 S._allSheets(원본 누적본) 하나. S.contours는 작업범위로 잘린
      상태일 수 있으므로 절대 기준으로 쓰면 안 된다(중복 누적됨). */
-  if(!S._allSheets) S._allSheets={contours:[], surveys:[], polys:[], waters:[]};
+  if(!S._allSheets) S._allSheets={contours:[], surveys:[], polys:[], waters:[], lines:[]};
   var keep = S._allSheets.contours.length>0 || S._allSheets.surveys.length>0;
   var merged={
     contours: S._allSheets.contours.slice(),
     surveys:  S._allSheets.surveys.slice(),
     polys:    S._allSheets.polys.slice(),
     waters:   S._allSheets.waters.slice(),
+    lines:    (S._allSheets.lines||[]).slice(),
     layerStat:{}
   };
   var names=[], belts={}, idx=0, t0=Date.now();
@@ -846,6 +869,7 @@ function loadFiles(files){
         merged.surveys =merged.surveys.concat(r.surveys||[]);
         merged.polys   =merged.polys.concat(r.polys||[]);
         merged.waters  =merged.waters.concat(r.waters||[]);
+        merged.lines   =merged.lines.concat(r.lines||[]);
         names.push(f.name);
         console.log('[합치기] '+f.name+' → 등고선 '+(r.contours||[]).length+' · 표고점 '+(r.surveys||[]).length+' (원점 '+belt+')');
       }catch(err){
@@ -865,7 +889,7 @@ function loadFiles(files){
     S._srcBelt=Object.keys(belts).length===1?Object.keys(belts)[0]:'5186';
     /* 원본 누적본 갱신 — 다음 업로드의 기준이 된다 */
     S._allSheets={contours:merged.contours.slice(), surveys:merged.surveys.slice(),
-                  polys:merged.polys.slice(), waters:merged.waters.slice()};
+                  polys:merged.polys.slice(), waters:merged.waters.slice(), lines:merged.lines.slice()};
     /* 도엽 이름은 중복 제거 — 같은 파일을 다시 올려도 장수가 늘지 않게 */
     var prevNames=(S._sheetNames||[]).slice();
     names.forEach(function(nm){ if(prevNames.indexOf(nm)<0) prevNames.push(nm); });
@@ -954,6 +978,7 @@ function applyParsed(name, r, append){
   }
   S.surveys=r.surveys;
   S.allPolys=r.polys;
+  S.dxfLines=r.lines||[];     /* [2026-12-16] 분할선 후보 */
   /* ★ 이미 확정된 허가지선이 있으면 지형도를 열어도 유지한다.
      지형도 DXF에는 허가지선이 없으므로 detectPermit이 null을 돌려주고,
      그대로 대입하면 애써 만든 허가지선이 지워진다(실측). */
@@ -970,9 +995,11 @@ function applyParsed(name, r, append){
     if(S.permit){ S._permitSrc=null; NGII._lastAddr=null; NGII.autoFilled=false; }
   }
   // 새 도면이므로 이전 분석/절단선 캐시 비움
-  S.triList=null; S.effectivePermit=null; S.cut=null; S.cutPieces=null;
+  S.triList=null; S.effectivePermit=null; S.cut=null; S.cutPieces=null; S.cutBoth=null;
   S.gridCells=[]; S.mode='view'; S.drawPts=[]; S.ghostPt=null; S.selCut=false; S.hoverSide=null;
   S.daejangArea=null;
+  if(typeof _showBothSides==='function') _showBothSides();
+  var _dcb=document.getElementById('dxfCutBox'); if(_dcb) _dcb.style.display='none';
   var daIn=document.getElementById('daejangArea'); if(daIn) daIn.value='';
   var ci=document.getElementById('corrInfo'); if(ci) ci.style.display='none';
 
@@ -3047,6 +3074,7 @@ function reprojectParsed(r, fromEpsg){
   (r.waters||[]).forEach(function(c){ c.pts.forEach(conv); });
   (r.surveys||[]).forEach(conv);
   (r.polys||[]).forEach(function(pl){ pl.pts.forEach(conv); });
+  (r.lines||[]).forEach(function(ln){ ln.pts.forEach(conv); });   /* 분할선 후보도 같은 좌표계로 */
   return n;
 }
 
@@ -3686,6 +3714,25 @@ function render(){
     }
   }
 
+  // ── [2026-12-16] 양쪽 조각 라벨 — 평균경사 · 캐드면적
+  if(S.cutPieces && S.cut && S.cutBoth){
+    var _rm=S.cut.removeSide;
+    ['A','B'].forEach(function(sd){
+      var P=S.cutPieces[sd], x=S.cutBoth[sd]; if(!P || !x) return;
+      var s=w2s(_labelPoint(P));
+      var t1 = !_rm ? sd : (sd===_rm ? '제외' : '계산');
+      var t2 = (x.avg===null ? '—' : (x.approx?'≈':'')+x.avg.toFixed(2)+'°')+' · '+x.area.toFixed(2)+'㎡';
+      ctx.save();
+      ctx.font='bold 12px sans-serif'; ctx.textAlign='center';
+      var w1=ctx.measureText(t1).width; ctx.font='11px sans-serif'; var w2=ctx.measureText(t2).width;
+      var w=Math.max(w1, w2)+16;
+      ctx.fillStyle='rgba(13,16,24,0.8)'; ctx.fillRect(s.x-w/2, s.y-19, w, 38);
+      ctx.font='bold 12px sans-serif'; ctx.fillStyle=(_rm && sd===_rm) ? '#94a3b8' : '#4ade80'; ctx.fillText(t1, s.x, s.y-4);
+      ctx.font='11px sans-serif'; ctx.fillStyle='#e6eaf2'; ctx.fillText(t2, s.x, s.y+12);
+      ctx.restore();
+    });
+  }
+
   // ── 허가지선 재선택 모드: 모든 후보 폴리곤 윤곽 + 호버 강조
   if(S.mode==='repick' && S.allPolys){
     S.allPolys.forEach(function(poly,i){
@@ -3962,18 +4009,21 @@ function showResult(avgSlope, bins, totalArea){
     badge.style.color='#ef4444';
   }
 
-  // 보정계수: 대장면적 입력됐으면 (대장÷캐드실측), 아니면 1
-  var corr = (S.daejangArea && S.daejangArea>0) ? (S.daejangArea/totalArea) : 1;
+  /* 보정계수 = 대장면적 ÷ 허가지선 '전체' 캐드 실측.
+     [2026-12-16 수정] 예전엔 분모가 totalArea(=계산한 조각)여서, 절단 후 대장면적을 넣으면
+     남은 조각 하나를 대장면적 전체로 부풀렸다. 대장면적은 전체 필지의 값이므로 분모도 전체. */
+  var corr = _corrFactor();
   var dispTotal = totalArea*corr;  // 표시용 합계
 
   // 요약 정보
   var info=document.getElementById('resultInfo');
+  var cutTx = S.effectivePermit ? ' <span style="color:var(--dim)">(절단 후 계산 쪽)</span>' : '';
   if(corr!==1){
-    info.innerHTML='캐드 실측 <b>'+totalArea.toFixed(0)+'㎡</b><br>'
-      +'대장면적 <b style="color:var(--ok)">'+dispTotal.toFixed(0)+'㎡</b> (보정 적용)<br>'
+    info.innerHTML='캐드 실측 <b>'+totalArea.toFixed(2)+'㎡</b>'+cutTx+'<br>'
+      +(S.effectivePermit ? '보정 면적' : '대장면적')+' <b style="color:var(--ok)">'+dispTotal.toFixed(2)+'㎡</b> (×'+corr.toFixed(4)+')<br>'
       +'격자 수 <b>'+S.gridCells.length+'개</b> (10×10m)';
   } else {
-    info.innerHTML='총 면적 <b>'+totalArea.toFixed(0)+'㎡</b> (캐드 실측)<br>'
+    info.innerHTML='총 면적 <b>'+totalArea.toFixed(2)+'㎡</b> (캐드 실측)'+cutTx+'<br>'
       +'격자 수 <b>'+S.gridCells.length+'개</b> (10×10m)';
   }
 
@@ -4017,7 +4067,7 @@ function onDaejangInput(){
   var ci=document.getElementById('corrInfo');
   var rb=document.getElementById('btnResetArea');
   if(S.daejangArea && S.totalArea>0){
-    var corr=S.daejangArea/S.totalArea;
+    var corr=_corrFactor();      /* 대장 ÷ 허가지선 전체 실측 (절단해도 분모는 전체) */
     ci.textContent='보정계수 ×'+corr.toFixed(4)+' (평균경사도는 변하지 않음)';
     ci.style.display='block';
     rb.style.display='block';
@@ -4030,6 +4080,7 @@ function onDaejangInput(){
   if(S.avgSlope!==null && S.bins){
     showResult(S.avgSlope, S.bins, S.totalArea);
   }
+  _showBothSides();     /* 양쪽 비교 표의 보정면적도 갱신 */
 }
 
 /* 대장면적 초기화 → 캐드 실측면적으로 */
@@ -4041,6 +4092,7 @@ function resetDaejang(){
   if(S.avgSlope!==null && S.bins){
     showResult(S.avgSlope, S.bins, S.totalArea);
   }
+  _showBothSides();
 }
 
 /* 패널 표시/숨김으로 cvWrap 폭이 바뀌면 캔버스 크기를 맞추되 뷰(중심)는 유지 */
@@ -4411,6 +4463,7 @@ function _runEngine(){
   if(typeof _syncTinBtn==='function') _syncTinBtn();
   document.getElementById('legend').style.display='block';
   document.getElementById('cutSec').style.display='block';
+  _syncDxfCuts();       /* 올린 도면에 분할선이 있으면 버튼으로 */
   toast('분석 완료 ― 평균경사도 '+result.avgSlope.toFixed(2)+'°');
 }
 
@@ -4510,10 +4563,166 @@ function quickAvg(permitPts){
    연장선은 계산용 가상선. 결과는 깨끗한 새 경계(effectivePermit).
    ============================================================ */
 
+/* ══════════════════════════════════════════════════════════════
+   [2026-12-16] 절단 — 양쪽 다 보기 · 캐드/보정 면적 · 도면 분할선 쓰기
+   사용자: "분할선을 그리고 계산할 부분을 선택하는데 양쪽 모두를 보고 싶다.
+           면적은 캐드상 면적, 그걸 보정한 면적"
+   ══════════════════════════════════════════════════════════════ */
+
+/* 보정계수 = 대장면적 ÷ 허가지선 '전체' 캐드 실측.
+   절단해도 분모는 전체 — 대장면적은 전체 필지의 값이다.
+   (절단 전 엔진의 totalArea = 허가지선 전체 다각형 면적과 같으므로 기존 동작과 동일) */
+function _corrFactor(){
+  if(!(S.daejangArea>0) || !S.permit || !S.permit.pts || S.permit.pts.length<3) return 1;
+  var full=Math.abs(polyArea(S.permit.pts));
+  return full>0 ? S.daejangArea/full : 1;
+}
+
+/* 양쪽 조각 계산 — exact: 격자 방식(확정값, 오토와 같은 규칙) / 아니면 빠른 근사(드래그 중) */
+function _calcBothSides(exact, noRender){
+  if(!S.cutPieces || !S.triList){ S.cutBoth=null; _showBothSides(); return; }
+  var out={};
+  ['A','B'].forEach(function(k){
+    var P=S.cutPieces[k];
+    var a=Math.abs(polyArea2(P));
+    if(exact){
+      var g=computeGrid(P, S.triList);
+      out[k]= g ? {avg:g.avgSlope, area:g.totalArea, bins:g.bins} : {avg:null, area:a};
+    } else {
+      out[k]={avg:quickAvg(P), area:a, approx:true};
+    }
+  });
+  S.cutBoth=out;
+  _showBothSides();
+  if(!noRender) render();
+}
+
+function _showBothSides(){
+  var sec=document.getElementById('bothSec'); if(!sec) return;
+  var B=S.cutBoth;
+  if(!B || !S.cutPieces || !S.cut){ sec.style.display='none'; return; }
+  var k=_corrFactor(), rm=S.cut.removeSide;
+  function nm(sd){ return !rm ? ('조각 '+sd) : (sd===rm ? '제외 쪽' : '계산 쪽'); }
+  var order = !rm ? ['A','B'] : (rm==='A' ? ['B','A'] : ['A','B']);   /* 계산 쪽을 위로 */
+  var h='<table class="both-tb"><tr><th></th><th>경사</th><th>캐드면적</th><th>보정면적</th></tr>';
+  var sum=0;
+  order.forEach(function(sd){
+    var x=B[sd]; if(!x) return; sum+=x.area;
+    var cls = !rm ? '' : (sd===rm ? ' class="rm"' : ' class="kp"');
+    h+='<tr'+cls+'><td>'+nm(sd)+'</td>'
+      +'<td>'+(x.avg===null ? '—' : (x.approx?'≈':'')+x.avg.toFixed(2)+'°')+'</td>'
+      +'<td>'+x.area.toFixed(2)+'</td>'
+      +'<td>'+(k!==1 ? (x.area*k).toFixed(2) : '—')+'</td></tr>';
+  });
+  h+='<tr class="sm"><td>합계</td><td></td><td>'+sum.toFixed(2)+'</td><td>'+(k!==1 ? (sum*k).toFixed(2) : '—')+'</td></tr></table>';
+  h+='<div class="both-note">'+(k!==1
+      ? ('보정계수 ×'+k.toFixed(6)+' = 대장 '+S.daejangArea.toLocaleString()+' ÷ 전체 실측 '+Math.abs(polyArea(S.permit.pts)).toFixed(2))
+      : '대장면적을 넣으면 보정면적이 나와요 (③ 면적 보정)')+'</div>';
+  if(!rm) h+='<div class="both-note" style="color:#fbbf24">제외할 쪽을 클릭하면 나머지로 계산합니다</div>';
+  document.getElementById('bothTable').innerHTML=h;
+  document.getElementById('btnSwapSide').style.display = rm ? 'block' : 'none';
+  sec.style.display='block';
+}
+
+/* 계산 쪽 ↔ 제외 쪽 바꾸기 */
+function swapCutSide(){
+  if(!S.cut || !S.cut.removeSide) return;
+  S.cut.removeSide = (S.cut.removeSide==='A') ? 'B' : 'A';
+  applyCut();
+  if(S.avgSlope!==null) toast('반대쪽으로 계산 — 평균 '+S.avgSlope.toFixed(2)+'°');
+}
+
+/* 조각 안쪽의 라벨 자리 — 무게중심이 밖이면 가운데 가로줄의 가장 넓은 구간 중앙 */
+function _labelPoint(P){
+  var cx=0, cy=0; P.forEach(function(p){ cx+=p.x; cy+=p.y; }); cx/=P.length; cy/=P.length;
+  if(pointInPoly({x:cx,y:cy}, P)) return {x:cx, y:cy};
+  var b=getBounds(P), y=(b.minY+b.maxY)/2, xs=[];
+  for(var i=0;i<P.length;i++){
+    var a=P[i], c=P[(i+1)%P.length];
+    if((a.y>y)!==(c.y>y)) xs.push(a.x+(y-a.y)*(c.x-a.x)/(c.y-a.y));
+  }
+  xs.sort(function(u,v){ return u-v; });
+  var best=null, bw=-1;
+  for(var k=0;k+1<xs.length;k+=2){ if(xs[k+1]-xs[k]>bw){ bw=xs[k+1]-xs[k]; best={x:(xs[k]+xs[k+1])/2, y:y}; } }
+  return best || {x:cx, y:cy};
+}
+
+/* 점 → 폴리곤 경계까지 거리 */
+function _distToRing(p, ring){
+  var best=1e18;
+  for(var i=0;i<ring.length;i++){
+    var a=ring[i], b=ring[(i+1)%ring.length];
+    var dx=b.x-a.x, dy=b.y-a.y, L2=dx*dx+dy*dy;
+    var t=L2 ? ((p.x-a.x)*dx+(p.y-a.y)*dy)/L2 : 0; t=Math.max(0, Math.min(1, t));
+    var d=Math.hypot(p.x-(a.x+t*dx), p.y-(a.y+t*dy)); if(d<best) best=d;
+  }
+  return best;
+}
+
+/* 올린 DXF에서 분할선 후보 찾기.
+   조건: 허가지선 안쪽을 지나가고, 양 끝이 허가지선 밖이거나 경계에서 3m 이내, 실제로 두 조각으로 나눠질 것.
+   ⚠ 수치지형도 지형지물 레이어(A0010000 같은 8자리 코드 — 도로·건물 등)는 제외.
+     안 그러면 지형도의 도로경계선이 부지를 가로지를 때 분할선으로 잘못 잡힌다. */
+function _dxfCutCandidates(){
+  var out=[];
+  if(!S.permit || !S.permit.pts || !S.dxfLines || !S.dxfLines.length) return out;
+  var poly=S.permit.pts, A0=Math.abs(polyArea(poly)), pb=getBounds(poly);
+  S.dxfLines.forEach(function(ln){
+    var L=String(ln.layer||'').trim();
+    if(/^[A-H]\d{7}$/i.test(L)) return;
+    var pts=ln.pts; if(!pts || pts.length<2) return;
+    var lb=getBounds(pts);
+    if(lb.maxX<pb.minX || lb.minX>pb.maxX || lb.maxY<pb.minY || lb.minY>pb.maxY) return;
+    var ends=[pts[0], pts[pts.length-1]];
+    if(!ends.every(function(e){ return !pointInPoly(e, poly) || _distToRing(e, poly)<3; })) return;
+    var through=false;
+    for(var i=0;i<pts.length-1 && !through;i++){
+      var m={x:(pts[i].x+pts[i+1].x)/2, y:(pts[i].y+pts[i+1].y)/2};
+      if(pointInPoly(m, poly) && _distToRing(m, poly)>0.5) through=true;
+    }
+    for(var j=1;j<pts.length-1 && !through;j++){ if(pointInPoly(pts[j], poly) && _distToRing(pts[j], poly)>0.5) through=true; }
+    if(!through) return;
+    var pieces=cutPolygon(poly.map(function(p){ return {x:p.x, y:p.y}; }), extendPolyline(pts));
+    if(!pieces) return;
+    var a=Math.abs(polyArea2(pieces.A)), b=Math.abs(polyArea2(pieces.B));
+    if(Math.min(a, b) < A0*0.005) return;            /* 모서리 살짝 스치는 선은 제외 */
+    var len=0; for(var k=0;k<pts.length-1;k++) len+=Math.hypot(pts[k+1].x-pts[k].x, pts[k+1].y-pts[k].y);
+    out.push({layer:L, pts:pts, len:len, named:/분할|절단|cut|split/i.test(L)});
+  });
+  out.sort(function(x, y){ return (y.named-x.named) || (y.len-x.len); });   /* 이름에 '분할'이 든 레이어 먼저 */
+  return out.slice(0, 6);
+}
+
+function _syncDxfCuts(){
+  var box=document.getElementById('dxfCutBox'); if(!box) return;
+  var c=_dxfCutCandidates(); S._dxfCuts=c;
+  if(!c.length){ box.style.display='none'; box.innerHTML=''; return; }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(ch){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]; }); }
+  var h='<div style="font-size:10.5px;color:var(--ok);margin-bottom:5px">📐 올린 도면에 분할선이 있어요 ('+c.length+'개)</div>';
+  c.forEach(function(x, i){
+    h+='<button class="btn btn-ghost" onclick="useDxfCut('+i+')" style="margin-bottom:4px;font-size:11px;text-align:left">'
+      +'도면 분할선 쓰기 — '+esc(x.layer||'0')+' · '+x.len.toFixed(0)+'m</button>';
+  });
+  box.innerHTML=h; box.style.display='block';
+}
+
+/* 도면 분할선으로 절단 — 화면에서 그린 것과 똑같이 처리 (조각 나눔 → 양쪽 값 → 제외할 쪽 선택) */
+function useDxfCut(i){
+  var c=(S._dxfCuts||[])[i]; if(!c) return;
+  if(!S.triList){ toast('먼저 분석을 실행하세요','err'); return; }
+  S.cut=null; S.effectivePermit=null; S.cutPieces=null; S.cutBoth=null; S.selCut=false;
+  S.mode='drawCut';
+  S.drawPts=c.pts.map(function(p){ return {x:p.x, y:p.y}; });
+  document.getElementById('cutHint').style.display='block';
+  document.getElementById('cutCtrl').style.display='none';
+  finishDrawCut();
+}
+
 /* 절단선 그리기 시작 */
 function startDrawCut(){
   S.mode='drawCut'; S.drawPts=[]; S.ghostPt=null;
   S.cut=null; S.effectivePermit=null; S.cutPieces=null; S.selCut=false;
+  S.cutBoth=null; _showBothSides();
   document.getElementById('cutHint').style.display='block';
   document.getElementById('cutCtrl').style.display='none';
   document.getElementById('btnDrawCut').textContent='그리는 중… (더블클릭 종료)';
@@ -4552,7 +4761,8 @@ function finishDrawCut(){
   document.getElementById('btnDrawCut').textContent='✂ 절단선 그리기';
   document.getElementById('cutHint').textContent='제외할 영역을 클릭하세요';
   cv.style.cursor='pointer';
-  toast('제외할 쪽을 클릭하세요');
+  _calcBothSides(true, true);   /* 고르기 전에 양쪽 값부터 보여준다 */
+  toast('양쪽 값을 확인하고, 제외할 쪽을 클릭하세요');
   render();
 }
 
@@ -4588,6 +4798,7 @@ function applyCut(){
   S.effectivePermit = keep;
   // 확정값: 오토 격자 방식
   _runEngine();
+  _calcBothSides(true);         /* 제외 쪽도 같은 격자 방식으로 */
   return true;
 }
 
@@ -4599,7 +4810,9 @@ function previewCut(){
   S.cutPieces=pieces;
   var keep=(S.cut.removeSide==='A')?pieces.B:pieces.A;
   S.effectivePermit=keep;
-  var approx=quickAvg(keep);
+  /* 양쪽 빠른 근사 — 계산 쪽 값은 여기서 재사용 (quickAvg를 두 번 돌리지 않게) */
+  _calcBothSides(false, true);
+  var approx = S.cutBoth ? S.cutBoth[(S.cut.removeSide==='A')?'B':'A'].avg : quickAvg(keep);
   render();
   if(approx!==null){
     document.getElementById('avgNum').textContent='≈'+approx.toFixed(1);
@@ -4630,6 +4843,7 @@ function nudgeCut(ux, uy, fine){
 /* 절단선 취소 → 원본 경계로 복귀 */
 function cancelCut(){
   S.cut=null; S.effectivePermit=null; S.cutPieces=null;
+  S.cutBoth=null; _showBothSides();
   S.selCut=false; S.mode='view'; S.drawPts=[]; S.ghostPt=null;
   document.getElementById('cutHint').style.display='block';
   document.getElementById('cutHint').textContent='경계 위에서 시작 → 점 클릭 → 경계 밖에서 더블클릭으로 종료';
@@ -4780,6 +4994,7 @@ function startRepick(){
   if(!S.allPolys || !S.allPolys.length){ toast('후보 폴리곤이 없습니다','err'); return; }
   // 진행 중이던 절단선은 초기화 (경계가 바뀌므로)
   S.cut=null; S.effectivePermit=null; S.cutPieces=null; S.selCut=false;
+  S.cutBoth=null; _showBothSides();
   S.gridCells=[]; S.drawPts=[]; S.ghostPt=null;
   S.mode='repick'; S.hoverPoly=null; S._lastPick=null; S._repickCycle=0;
   document.getElementById('repickHint').style.display='block';
@@ -4864,7 +5079,9 @@ function resetAll(){
   S.fileName=null; S.contours=[]; S.surveys=[]; S.permit=null; S.allPolys=[]; S.bounds=null;
   S.gridCells=[]; S.avgSlope=null; S.bins=null; S.totalArea=0;
   S.daejangArea=null;
-  S.triList=null; S.effectivePermit=null; S.cut=null; S.cutPieces=null;
+  S.triList=null; S.effectivePermit=null; S.cut=null; S.cutPieces=null; S.cutBoth=null; S.dxfLines=[];
+  _showBothSides();
+  var _dcb2=document.getElementById('dxfCutBox'); if(_dcb2) _dcb2.style.display='none';
   S.mode='view'; S.drawPts=[]; S.ghostPt=null; S.selCut=false; S.hoverSide=null; S.draggingCut=false;
   S.hoverPoly=null; S._lastPick=null; S._repickCycle=0;
   ['detCont','detSurv','detPermit'].forEach(function(id){ setDet(id,false,'-'); });
