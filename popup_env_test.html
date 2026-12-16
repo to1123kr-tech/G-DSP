@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🌳 국토환경성평가 × 경사도 (테스트)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{
+  --bg:#0d1018;--panel:#13182a;--panel2:#1a2034;--line:rgba(255,255,255,.08);
+  --txt:#e6eaf2;--dim:#8a93a8;--pri:#36cfc9;--ok:#06d6a0;--warn:#ffd166;--err:#ff6b8a;
+  --g2:#90c742;--g3:#ffd700
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font-family:'Pretendard','Malgun Gothic',sans-serif;font-size:13px;line-height:1.5}
+.top{display:flex;align-items:center;gap:10px;padding:11px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+.top b{color:var(--ok);font-size:15px}
+.top .tag{font-size:11px;color:var(--warn);border:1px solid rgba(255,209,102,.35);padding:2px 8px;border-radius:99px}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
+.card h2{font-size:13px;color:var(--pri);margin-bottom:10px;font-weight:600}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.row label{min-width:78px;color:var(--dim);font-size:12px}
+input[type=text],input[type=number]{background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:7px 9px;font-size:13px;flex:1;min-width:160px}
+input[type=file]{color:var(--dim);font-size:12px}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:8px 14px;cursor:pointer;font-size:13px}
+.btn:hover{border-color:var(--pri)}
+.btn.pri{background:#0f6e56;border-color:#0f6e56;color:#fff;font-weight:600}
+.btn:disabled{opacity:.45;cursor:default}
+.hint{font-size:11.5px;color:var(--dim);line-height:1.6}
+.msg{font-size:12px;margin-top:6px;line-height:1.6}
+.steps div{padding:3px 0;font-size:12.5px;color:var(--dim)}
+.steps .ok{color:var(--ok)}.steps .run{color:var(--warn)}.steps .err{color:var(--err)}
+.meta{color:var(--dim);font-size:12px;margin-bottom:10px;line-height:1.7}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.mc{background:var(--panel2);border-radius:8px;padding:11px 13px}
+.mc small{color:var(--dim);font-size:11.5px}.mc b{display:block;font-size:22px;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+th{color:var(--dim);font-weight:500}
+th:first-child,td:first-child{text-align:left}
+tr.sum td{font-weight:700;border-top:1px solid rgba(255,255,255,.25)}
+td.dim{color:#5d667a}
+.src{font-size:11.5px;color:var(--dim);margin-top:9px}
+.warn{color:var(--warn)}.err{color:var(--err)}.okc{color:var(--ok)}
+details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6px}
+#res{display:none}
+@media print{.top,.noprint{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #999;background:#fff}
+  th,td{border-bottom:1px solid #ccc;color:#000}.mc{background:#f3f3f3}.mc b{color:#000}}
+@media(max-width:640px){.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="top">
+  <b>🌳 국토환경성평가 × 경사도</b>
+  <span class="tag">테스트</span>
+</div>
+<div class="wrap">
+
+  <!-- ① 입력 -->
+  <div class="card noprint">
+    <h2>① 외주 경사도 파일 · 위치</h2>
+    <div class="row">
+      <label>경사도 파일</label>
+      <input type="file" id="envFile" accept=".dxf,.dwg" onchange="envOnFile(this)">
+    </div>
+    <div class="hint">외주에게 받은 AutoSlope 원본(평균경사분석도). <b>DXF</b>로 올려주세요 — DWG는 AutoCAD에서 "다른 이름으로 저장 → DXF(2000 이상)".</div>
+    <div class="msg" id="fileMsg"></div>
+    <div class="row" style="margin-top:10px">
+      <label>지번</label>
+      <input type="text" id="envAddr" placeholder="화성시 안녕동 112-104">
+    </div>
+    <div class="row">
+      <label>대장면적(㎡)</label>
+      <input type="number" id="envDaejang" step="0.01" placeholder="파일을 올리면 경사도 표 면적이 들어갑니다">
+    </div>
+    <div class="hint">경사도 표 면적이 캐드 실측이면 대장(공부)면적을 넣으세요. 표에 이미 대장면적이 들어가 있으면 그대로 두면 됩니다.</div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn pri" id="envRun" onclick="envRun()" disabled>계산하기</button>
+    </div>
+  </div>
+
+  <!-- ② 진행 -->
+  <div class="card noprint" id="stepCard" style="display:none">
+    <h2>② 진행</h2>
+    <div class="steps" id="steps"></div>
+  </div>
+
+  <!-- ③ 결과 -->
+  <div class="card" id="res">
+    <h2>③ 결과</h2>
+    <div class="meta" id="resMeta"></div>
+    <div class="cards">
+      <div class="mc"><small>2등급지</small><b id="mc2">–</b></div>
+      <div class="mc"><small>2등급 × 15° 이상</small><b id="mc15">–</b></div>
+      <div class="mc"><small>2등급 아닌 곳</small><b id="mcNot">–</b></div>
+    </div>
+    <table id="resTable"></table>
+    <div class="src" id="resSrc"></div>
+    <div class="row noprint" style="margin-top:12px">
+      <button class="btn" onclick="envExcel()">⬇ 엑셀 받기</button>
+      <button class="btn" onclick="window.print()">🖨 인쇄</button>
+    </div>
+    <details class="noprint" style="margin-top:12px">
+      <summary>계산 근거 · 자동 확인 보기</summary>
+      <div id="resCheck"></div>
+    </details>
+  </div>
+
+</div>
+<script>
+/* ══════════════════════════════════════════════════════════════
+   국토환경성평가 × 외주 경사도 — 2등급지 / 15° 이상 중첩 면적 자동 산정 [테스트]
+   검증: 2026-12-16, 화성 112-26 일원(일진전기) 14.89 DXF로 사용자 손계산과 0.1% 이내 일치
+   순서 (기반문서 §8-D "검증 통과")
+     1. ATTRIB 읽기 (S00~S40·AREA·AVERAGESLP·DATE·WRITER) — 파일 전체에서
+     2. 부지경계 = 레이어 1의 가장 큰 폴리곤
+     3. 구간별 해치 합치기 → 부지경계로 자르기 (표 안의 색상 견본 30㎡ 제거)
+     4. 좌표 복원 — 지번 주변 필지와 꼭짓점 차이 투표
+     5. 구간마다 NEINS 분석 → LY000006(국토환경성평가지도)
+     6. 2등급지 = 구간면적(ATTRIB) × (2등급 ÷ 합계) × (대장면적 ÷ AREA)
+     7. 15° 이상 = 6의 15° 이상 구간 합
+   ══════════════════════════════════════════════════════════════ */
+/* 서버에서 열면 같은 주소, 파일·미리보기(file: · data:)로 열면 gdsp.kr */
+var API = /^https?:$/.test(location.protocol) ? '' : 'https://gdsp.kr';
+proj4.defs('EPSG:5186', '+proj=tmerc +lat_0=38 +lon_0=127 +k=1 +x_0=200000 +y_0=600000 +ellps=GRS80 +units=m +no_defs');
+
+var ENV_CLASSES = [
+  { lay:'S000', tag:'S00', label:'0 – 5°',   lo:0  },
+  { lay:'S005', tag:'S05', label:'5 – 10°',  lo:5  },
+  { lay:'S010', tag:'S10', label:'10 – 15°', lo:10 },
+  { lay:'S015', tag:'S15', label:'15 – 20°', lo:15 },
+  { lay:'S020', tag:'S20', label:'20 – 25°', lo:20 },
+  { lay:'S025', tag:'S25', label:'25 – 30°', lo:25 },
+  { lay:'S030', tag:'S30', label:'30 – 35°', lo:30 },
+  { lay:'S035', tag:'S35', label:'35 – 40°', lo:35 },
+  { lay:'S040', tag:'S40', label:'40° 이상', lo:40 }
+];
+var ENV_ECO_LAYER = 'LY000006';      // NEINS 국토환경성평가지도 (법제적 LY000007 · 환경생태 LY000008 은 쓰지 않음)
+var ENV = { dxf:null, fileName:'', result:null };
+
+/* ── 진행 표시 ── */
+function envStep(id, text, cls){
+  var box = document.getElementById('steps');
+  var el = document.getElementById('st_' + id);
+  if(!el){ el = document.createElement('div'); el.id = 'st_' + id; box.appendChild(el); }
+  var mark = cls === 'ok' ? '✅ ' : cls === 'err' ? '❌ ' : cls === 'run' ? '⏳ ' : '· ';
+  el.className = cls || '';
+  el.textContent = mark + text;
+}
+function envFmt(v){ return Math.round(v).toLocaleString('ko-KR'); }
+
+/* ══════════ 1. DXF 읽기 ══════════ */
+function envOnFile(inp){
+  var f = inp.files && inp.files[0];
+  var msg = document.getElementById('fileMsg');
+  ENV.dxf = null;
+  document.getElementById('envRun').disabled = true;
+  if(!f) return;
+  if(/\.dwg$/i.test(f.name)){
+    /* DWG 자동변환은 나중에 서버(LibreDWG)로 붙인다 — 지금은 안내만 */
+    msg.innerHTML = '<span class="warn">⚠ DWG는 아직 바로 못 읽어요.</span> AutoCAD에서 <b>다른 이름으로 저장 → DXF (2000 이상)</b>으로 저장해서 올려주세요.';
+    return;
+  }
+  msg.textContent = '읽는 중… (' + (f.size/1024/1024).toFixed(1) + 'MB)';
+  var rd = new FileReader();
+  rd.onload = function(){
+    /* AutoSlope 출력은 한글 cp949 — 브라우저의 euc-kr 디코더가 cp949를 포함한다 */
+    var text = new TextDecoder('euc-kr').decode(new Uint8Array(rd.result));
+    envLoadText(text, f.name);
+  };
+  rd.onerror = function(){ msg.innerHTML = '<span class="err">파일을 읽지 못했어요</span>'; };
+  rd.readAsArrayBuffer(f);
+}
+
+function envLoadText(text, name){
+  var msg = document.getElementById('fileMsg');
+  try{
+    var d = envParseDxf(text);
+    ENV.dxf = d; ENV.fileName = name;
+    var a = d.attrs, nH = d.hatches.length;
+    var ok = a.AREA && d.site;
+    msg.innerHTML = (ok ? '<span class="okc">✅ 읽음</span>' : '<span class="err">⚠ 경사도 정보가 부족해요</span>')
+      + ' · 평균경사 <b>' + (a.AVERAGESLP || '?') + '°</b> · 표 면적 ' + (a.AREA || '?') + '㎡'
+      + ' · 작성일 ' + (a.DATE || '?') + ' · 해치 ' + nH + '개'
+      + (d.site ? ' · 부지경계 ' + envFmt(d.siteArea) + '㎡' : ' · <span class="err">부지경계(레이어 1) 없음</span>')
+      + (d.scale !== 1 ? ' · <span class="warn">mm 단위로 보여 ÷1000 했어요</span>' : '');
+    var dj = document.getElementById('envDaejang');
+    if(a.AREA) dj.value = parseFloat(a.AREA).toFixed(2);
+    document.getElementById('envRun').disabled = !ok;
+  }catch(e){
+    console.error(e);
+    msg.innerHTML = '<span class="err">DXF 해석 실패: ' + e.message + '</span>';
+  }
+}
+
+/* AutoSlope DXF 해석 — 필요한 것만: ATTRIB / 레이어 1 폴리라인 / S000~S040 해치 */
+function envParseDxf(text){
+  var L = text.split(/\r?\n/);
+  var n = L.length - (L.length % 2);
+  function c(i){ return i < n ? L[i].trim() : '0'; }
+  function v(i){ return L[i + 1].trim(); }
+
+  /* ① ATTRIB — 표가 배치(Paper Space)에 있으면 ENTITIES가 아니라 BLOCKS 구역에 있다(14.91 최종본).
+        그래서 파일 전체에서 찾는다. 같은 태그가 여러 번 나오면 처음 것. */
+  var attrs = {};
+  for(var i = 0; i < n; i += 2){
+    if(c(i) === '0' && v(i) === 'ATTRIB'){
+      var tag = null, val = null, j = i + 2;
+      while(j < n && c(j) !== '0'){ if(c(j) === '1') val = v(j); if(c(j) === '2') tag = v(j); j += 2; }
+      if(tag && val && !(tag in attrs)) attrs[tag] = val;
+    }
+  }
+
+  /* ② ENTITIES 구역 */
+  var s = 0;
+  while(s < n && !(c(s) === '2' && v(s) === 'ENTITIES')) s += 2;
+  if(s >= n) throw new Error('ENTITIES 구역이 없어요');
+
+  var siteRings = [], hatches = [];
+  var i2 = s + 2;
+  while(i2 < n){
+    if(c(i2) !== '0'){ i2 += 2; continue; }
+    var t = v(i2);
+    if(t === 'ENDSEC') break;
+    if(t === 'LWPOLYLINE'){
+      var j2 = i2 + 2, lay = '', pts = [], px = null;
+      while(j2 < n && c(j2) !== '0'){
+        var cc = c(j2);
+        if(cc === '8') lay = v(j2);
+        else if(cc === '10') px = parseFloat(v(j2));
+        else if(cc === '20' && px !== null){ pts.push([px, parseFloat(v(j2))]); px = null; }
+        j2 += 2;
+      }
+      if(lay === '1' && pts.length >= 3) siteRings.push(pts);
+      i2 = j2; continue;
+    }
+    if(t === 'HATCH'){
+      var r = envParseHatch(L, n, i2 + 2, c, v);
+      if(r.hatch) hatches.push(r.hatch);
+      i2 = r.next; continue;
+    }
+    i2 += 2;
+  }
+
+  /* ③ 부지경계 = 레이어 1에서 가장 큰 폴리곤 (최종본엔 72㎡ 필지 조각·다른 구역선이 같이 있음) */
+  var site = null, siteArea = 0;
+  siteRings.forEach(function(rg){ var a = Math.abs(envRingArea(rg)); if(a > siteArea){ siteArea = a; site = rg; } });
+
+  /* ④ 단위 확인 — 사용자 도면처럼 mm로 그려졌으면 면적이 10⁶배 → ÷1000 */
+  var scale = 1, AREA = parseFloat(attrs.AREA);
+  if(site && AREA > 0 && siteArea / AREA > 1e5){
+    scale = 0.001;
+    site = site.map(function(p){ return [p[0]*scale, p[1]*scale]; });
+    siteArea *= scale * scale;
+    hatches.forEach(function(h){ h.loops.forEach(function(lp){ lp.pts = lp.pts.map(function(p){ return [p[0]*scale, p[1]*scale]; }); }); });
+  }
+  return { attrs:attrs, site:site, siteArea:siteArea, siteCount:siteRings.length, hatches:hatches, scale:scale };
+}
+
+/* HATCH 하나 — 경계 루프만 읽는다.
+   ⚠ 91(루프 수) 이후만 좌표로 인정. 75/76/98 뒤의 시드포인트를 좌표로 섞으면 면적이 3억㎡로 터진다(§7-D). */
+function envParseHatch(L, n, j, c, v){
+  var lay = '';
+  while(j < n && c(j) !== '91' && c(j) !== '0'){ if(c(j) === '8') lay = v(j); j += 2; }
+  if(c(j) === '0') return { hatch:null, next:j };
+  var nl = parseInt(v(j), 10); j += 2;
+  var loops = [];
+  for(var k = 0; k < nl; k++){
+    while(j < n && c(j) !== '92') j += 2;
+    var flag = parseInt(v(j), 10); j += 2;
+    var hasBulge = 0;
+    while(j < n && c(j) !== '93'){ if(c(j) === '72') hasBulge = parseInt(v(j), 10); j += 2; }
+    var pts = [];
+    if(flag & 2){
+      /* 폴리라인 루프: 93 꼭짓점 수, 10/20(/42 볼록) */
+      var nv = parseInt(v(j), 10); j += 2;
+      var verts = [], got = 0;
+      while(got < nv && j < n){
+        if(c(j) === '10'){
+          var x = parseFloat(v(j)), y = parseFloat(v(j + 2)); j += 4;
+          var b = 0;
+          if(hasBulge && c(j) === '42'){ b = parseFloat(v(j)); j += 2; }
+          verts.push([x, y, b]); got++;
+        } else j += 2;
+      }
+      pts = envBulgeExpand(verts);
+    } else {
+      /* 엣지 루프: 93 엣지 수, 각 엣지 72 타입 (1 선 · 2 호 · 3 타원호 · 4 스플라인) */
+      var ne = parseInt(v(j), 10); j += 2;
+      for(var e = 0; e < ne; e++){
+        while(j < n && c(j) !== '72') j += 2;
+        var et = parseInt(v(j), 10); j += 2;
+        var d = {};
+        while(j < n && c(j) !== '72' && c(j) !== '97'){ if(!(c(j) in d)) d[c(j)] = v(j); j += 2; }
+        if(et === 1) pts.push([parseFloat(d['10']), parseFloat(d['20'])]);
+        else if(et === 2) pts = pts.concat(envArcPts(parseFloat(d['10']), parseFloat(d['20']), parseFloat(d['40']),
+                                                     parseFloat(d['50']), parseFloat(d['51']), parseInt(d['73'] || '1', 10)).slice(0, -1));
+        else pts.push([parseFloat(d['10'] || 0), parseFloat(d['20'] || 0)]);   /* 타원·스플라인은 시작점만 (AutoSlope 출력엔 없음) */
+      }
+    }
+    while(j < n && c(j) !== '97') j += 2;
+    var ns = parseInt(v(j), 10); j += 2 + 2 * ns;       /* 소스 객체 핸들(330) 건너뜀 */
+    if(pts.length >= 3) loops.push({ flag:flag, pts:pts });
+  }
+  /* 다음 엔티티(코드 0)까지 — 패턴·시드포인트는 버린다 */
+  while(j < n && c(j) !== '0') j += 2;
+  return { hatch:{ layer:lay, loops:loops }, next:j };
+}
+
+/* 호를 점으로 — 검증 스크립트(class_test.py)와 같은 규칙. 시계방향(73=0)은 각도를 뒤집는다 */
+function envArcPts(cx, cy, r, a0, a1, ccw){
+  if(!ccw){ var t = a0; a0 = -a1; a1 = -t; }
+  if(a1 < a0) a1 += 360;
+  var out = [], seg = 24;
+  for(var i = 0; i <= seg; i++){
+    var a = (a0 + (a1 - a0) * i / seg) * Math.PI / 180;
+    out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+  }
+  return out;
+}
+/* 볼록(bulge) 꼭짓점을 호로 펼침 */
+function envBulgeExpand(verts){
+  var out = [];
+  for(var i = 0; i < verts.length; i++){
+    var p = verts[i], q = verts[(i + 1) % verts.length];
+    out.push([p[0], p[1]]);
+    if(p[2]){
+      var th = 4 * Math.atan(p[2]), dx = q[0]-p[0], dy = q[1]-p[1], chord = Math.hypot(dx, dy);
+      if(chord > 0){
+        var rad = chord / (2 * Math.sin(th / 2)), mx = (p[0]+q[0])/2, my = (p[1]+q[1])/2;
+        var h = rad * Math.cos(th / 2), ux = -dy / chord, uy = dx / chord;
+        var cx = mx + ux * h, cy = my + uy * h;
+        var s0 = Math.atan2(p[1]-cy, p[0]-cx), seg = 12;
+        for(var k = 1; k < seg; k++){ var a = s0 + th * k / seg; out.push([cx + Math.abs(rad) * Math.cos(a), cy + Math.abs(rad) * Math.sin(a)]); }
+      }
+    }
+  }
+  return out;
+}
+
+/* ══════════ 2. 기하 (polygon-clipping: Polygon=[링…], MultiPolygon=[Polygon…]) ══════════ */
+function envRingArea(r){ var s = 0; for(var i = 0; i < r.length; i++){ var a = r[i], b = r[(i+1) % r.length]; s += a[0]*b[1] - b[0]*a[1]; } return s / 2; }
+function envMultiArea(mp){
+  var s = 0;
+  mp.forEach(function(poly){ poly.forEach(function(rg, k){ var a = Math.abs(envRingArea(rg)); s += (k === 0 ? a : -a); }); });
+  return s;
+}
+/* 해치 하나 → 다각형: 외곽(external·outermost) 루프 합치고 나머지는 구멍으로 뺌 */
+function envHatchGeom(h){
+  var outer = h.loops.filter(function(lp){ return (lp.flag & 1) || (lp.flag & 16); });
+  if(!outer.length) outer = h.loops;
+  var holes = h.loops.length > 1 ? h.loops.filter(function(lp){ return outer.indexOf(lp) < 0; }) : [];
+  var g = polygonClipping.union.apply(null, outer.map(function(lp){ return [lp.pts]; }));
+  if(holes.length) g = polygonClipping.difference.apply(null, [g].concat(holes.map(function(lp){ return [lp.pts]; })));
+  return g;
+}
+
+/* ══════════ 3. 좌표 복원 — 꼭짓점 차이 투표 ══════════
+   외주 DXF는 실제 좌표가 아니라 원점 근처로 옮겨진 로컬 좌표다.
+   주변 필지 꼭짓점 − 부지경계 꼭짓점 을 0.2m 칸에 전부 투표 → 가장 많이 나온 이동량.
+   (ICP는 초기값이 엉뚱하면 틀린 곳에서 멈춰 실패했음 — 투표가 정답, §8-D) */
+async function envGeoref(site, query){
+  var s = await (await fetch(API + '/api/vw-search?query=' + encodeURIComponent(query))).json();
+  if(!s.ok || !s.items || !s.items.length) throw new Error('지번을 못 찾았어요: ' + query);
+  var it = s.items[0];
+  var ll = proj4('EPSG:3857', 'EPSG:4326', [parseFloat(it.point.x), parseFloat(it.point.y)]);
+  var fc = await (await fetch(API + '/api/cad-box?lng=' + ll[0] + '&lat=' + ll[1] + '&span=0.004&size=500')).json();
+  var V = [];
+  (fc.features || []).forEach(function(f){
+    var g = f.geometry; if(!g) return;
+    var polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates];
+    polys.forEach(function(pl){ pl.forEach(function(rg){ rg.forEach(function(p){ V.push(proj4('EPSG:4326', 'EPSG:5186', p)); }); }); });
+  });
+  if(!V.length) throw new Error('주변 필지를 못 받았어요');
+  var H = new Map();
+  site.forEach(function(p){ V.forEach(function(q){
+    var k = Math.round((q[0]-p[0]) * 5) + ',' + Math.round((q[1]-p[1]) * 5);
+    H.set(k, (H.get(k) || 0) + 1);
+  }); });
+  var top = null, second = 0;
+  H.forEach(function(cnt, k){ if(!top || cnt > top.cnt){ if(top) second = Math.max(second, top.cnt); top = { k:k, cnt:cnt }; } else if(cnt > second) second = cnt; });
+  var tk = top.k.split(',').map(Number), tx = tk[0] / 5, ty = tk[1] / 5;
+  /* 정밀 이동량: 당선 칸 근처 쌍들의 중앙값 */
+  var dxs = [], dys = [];
+  site.forEach(function(p){ V.forEach(function(q){
+    var dx = q[0]-p[0], dy = q[1]-p[1];
+    if(Math.abs(dx - tx) < 0.3 && Math.abs(dy - ty) < 0.3){ dxs.push(dx); dys.push(dy); }
+  }); });
+  function med(a){ a.sort(function(x, y){ return x - y; }); return a[Math.floor(a.length / 2)]; }
+  return { dx:med(dxs), dy:med(dys), votes:top.cnt, second:second, nParcelPts:V.length, addr:it.parcel, pnu:it.pnu };
+}
+
+/* ══════════ 4. NEINS — 다각형 → 등급별 면적 ══════════ */
+async function envNeins(mp, dx, dy, addr){
+  var parts = [];
+  mp.forEach(function(poly){
+    var rings = poly.map(function(rg){
+      var pts = rg.map(function(p){ var q = proj4('EPSG:5186', 'EPSG:3857', [p[0] + dx, p[1] + dy]); return q[0].toFixed(3) + ' ' + q[1].toFixed(3); });
+      if(pts[0] !== pts[pts.length - 1]) pts.push(pts[0]);
+      return '(' + pts.join(', ') + ')';
+    });
+    parts.push('POLYGON (' + rings.join(', ') + ')');
+  });
+  var r = await fetch(API + '/api/neins-analyze-direct', {
+    method:'POST', headers:{ 'Content-Type':'application/json' },
+    body:JSON.stringify({ polygon:parts.join('|'), address:addr || '' })
+  });
+  var j = await r.json();
+  if(!j.ok) throw new Error('NEINS 분석 실패' + (j.error ? ': ' + j.error : ''));
+  var list = (j.data && j.data.info && j.data.info.resultList) || [];
+  var eco = list.filter(function(x){ return x.layerId === ENV_ECO_LAYER; })[0];
+  if(!eco) throw new Error('NEINS 응답에 국토환경성평가지도 층이 없어요');
+  var grades = {}, total = 0;
+  (eco.resultList || []).forEach(function(x){ var a = parseFloat(x.valueM2) || 0; grades[x.grade] = a; total += a; });
+  return { grades:grades, total:total, g2:grades['2등급'] || 0, nParts:parts.length };
+}
+
+/* ══════════ 5. 실행 ══════════ */
+async function envRun(){
+  var d = ENV.dxf; if(!d) return;
+  var addr = document.getElementById('envAddr').value.trim();
+  var daejang = parseFloat(document.getElementById('envDaejang').value);
+  var AREA = parseFloat(d.attrs.AREA);
+  if(!addr){ alert('지번을 입력하세요'); return; }
+  if(!(daejang > 0)){ alert('대장면적을 확인하세요'); return; }
+  var btn = document.getElementById('envRun'); btn.disabled = true;
+  document.getElementById('stepCard').style.display = '';
+  document.getElementById('steps').innerHTML = '';
+  document.getElementById('res').style.display = 'none';
+  try{
+    var K = daejang / AREA;
+    envStep('read', '경사도 표 읽음 — 평균 ' + d.attrs.AVERAGESLP + '° · 표 면적 ' + AREA.toFixed(2) + '㎡ · 보정계수 ×' + K.toFixed(6), 'ok');
+
+    /* 구간별 해치 → 부지로 자르기 */
+    envStep('clip', '구간별 해치를 부지경계로 자르는 중…', 'run');
+    var siteMP = [[d.site]];
+    var classes = ENV_CLASSES.map(function(cl){
+      var hs = d.hatches.filter(function(h){ return h.layer === cl.lay && h.loops.length; });
+      var geom = null, area = 0, raw = 0;
+      if(hs.length){
+        var u = polygonClipping.union.apply(null, hs.map(envHatchGeom));
+        raw = envMultiArea(u);
+        geom = polygonClipping.intersection(u, siteMP);
+        area = envMultiArea(geom);
+      }
+      return { cl:cl, attr:parseFloat(d.attrs[cl.tag]) || 0, geom:geom, area:area, raw:raw, nHatch:hs.length };
+    });
+    var legend = classes.reduce(function(s, x){ return s + (x.raw - x.area); }, 0);
+    envStep('clip', '해치 정리 — 부지 밖(범례 색상 견본 등) ' + envFmt(legend) + '㎡ 제외', 'ok');
+
+    /* 좌표 복원 */
+    envStep('geo', '위치 맞추는 중… (' + addr + ' 주변 필지)', 'run');
+    var geo = await envGeoref(d.site, addr);
+    var sure = geo.votes >= 10 && geo.votes >= geo.second * 3;
+    envStep('geo', '위치 맞춤 — ' + geo.votes + '표 (2위 ' + geo.second + '표)' + (sure ? '' : ' ⚠ 확신 낮음 — 지번을 확인하세요'), sure ? 'ok' : 'err');
+
+    /* NEINS */
+    for(var i = 0; i < classes.length; i++){
+      var x = classes[i];
+      if(!x.geom || x.area < 0.01){ x.neins = null; continue; }
+      envStep('neins', 'NEINS 분석 ' + (i + 1) + '/' + classes.length + ' — ' + x.cl.label, 'run');
+      x.neins = await envNeins(x.geom, geo.dx, geo.dy, geo.addr);
+    }
+    envStep('neins', 'NEINS 분석 완료', 'ok');
+
+    /* 계산: 구간면적(ATTRIB) × 2등급 비율 × 보정 */
+    var sumAll = 0, sum2 = 0, sum15 = 0, g1 = 0;
+    classes.forEach(function(x){
+      x.all = x.attr * K;
+      x.r2 = (x.neins && x.neins.total > 0) ? x.attr * (x.neins.g2 / x.neins.total) * K : 0;
+      x.r15 = x.cl.lo >= 15 ? x.r2 : null;
+      sumAll += x.all; sum2 += x.r2; if(x.cl.lo >= 15) sum15 += x.r2;
+      if(x.neins) g1 += x.neins.grades['1등급'] || 0;
+    });
+    ENV.result = { addr:addr, geo:geo, K:K, daejang:daejang, classes:classes, sumAll:sumAll, sum2:sum2, sum15:sum15, g1:g1, legend:legend };
+    envRender();
+    envStep('done', '완료', 'ok');
+  }catch(e){
+    console.error(e);
+    envStep('fail', e.message, 'err');
+  }
+  btn.disabled = false;
+}
+
+/* ══════════ 6. 결과 표시 ══════════ */
+function envRender(){
+  var R = ENV.result, d = ENV.dxf, a = d.attrs;
+  document.getElementById('res').style.display = 'block';   /* '' 로 비우면 CSS의 #res{display:none} 이 다시 살아남 */
+  document.getElementById('resMeta').innerHTML =
+    '<b>' + (R.geo.addr || R.addr) + '</b> 일원 · ' + ENV.fileName + '<br>'
+    + '평균경사 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '–') + ' · 대장면적 ' + envFmt(R.daejang) + '㎡'
+    + (R.g1 > 0 ? '<br><span class="err">⚠ 1등급 ' + envFmt(R.g1) + '㎡ 포함 — 1등급은 허가 불가(제척) 대상입니다</span>' : '');
+  document.getElementById('mc2').textContent = envFmt(R.sum2) + '㎡';
+  document.getElementById('mc15').textContent = envFmt(R.sum15) + '㎡';
+  document.getElementById('mcNot').textContent = envFmt(R.sumAll - R.sum2) + '㎡';
+
+  var h = '<tr><th>경사도</th><th>전체</th><th>2등급지</th><th>2등급 × 15° 이상</th></tr>';
+  R.classes.forEach(function(x){
+    h += '<tr><td>' + x.cl.label + '</td><td>' + (x.all ? envFmt(x.all) : '–') + '</td><td>' + (x.r2 ? envFmt(x.r2) : '–') + '</td>'
+       + '<td' + (x.r15 === null ? ' class="dim">–' : '>' + (x.r15 ? envFmt(x.r15) : '–')) + '</td></tr>';
+  });
+  h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum15) + '</td></tr>';
+  document.getElementById('resTable').innerHTML = h;
+  document.getElementById('resSrc').textContent =
+    '경사도: 외주 AutoSlope 원본' + (a.WRITER ? ' (' + a.WRITER + ')' : '') + ', 작성일 ' + (a.DATE || '–')
+    + ' · 환경등급: NEINS 국토환경성평가지도 · 대장면적 보정 ×' + R.K.toFixed(6) + ' · 단위 ㎡';
+
+  /* 계산 근거 */
+  var c = '<table style="margin-top:6px"><tr><th>구간</th><th>표(ATTRIB)</th><th>해치(부지 안)</th><th>차이</th><th>NEINS 합계</th><th>1등급</th><th>2등급</th><th>3등급</th><th>4·5등급</th></tr>';
+  R.classes.forEach(function(x){
+    var g = x.neins ? x.neins.grades : {};
+    c +='<tr><td>' + x.cl.label + '</td><td>' + x.attr.toFixed(2) + '</td><td>' + x.area.toFixed(2) + '</td><td>' + (x.area - x.attr).toFixed(2) + '</td>'
+       + '<td>' + (x.neins ? envFmt(x.neins.total) : '–') + '</td><td>' + (x.neins ? envFmt(g['1등급'] || 0) : '–') + '</td><td>' + (x.neins ? envFmt(x.neins.g2) : '–') + '</td>'
+       + '<td>' + (x.neins ? envFmt(g['3등급'] || 0) : '–') + '</td><td>' + (x.neins ? envFmt((g['4등급'] || 0) + (g['5등급'] || 0)) : '–') + '</td></tr>';
+  });
+  c += '</table>';
+  c += '<div class="hint" style="margin-top:8px">위치 맞춤 이동량 (' + R.geo.dx.toFixed(3) + ', ' + R.geo.dy.toFixed(3) + ') · 투표 ' + R.geo.votes + ' / 2위 ' + R.geo.second
+     + ' · 필지 꼭짓점 ' + R.geo.nParcelPts + '개 · 부지 밖 해치 ' + envFmt(R.legend) + '㎡ 제외 · 레이어 1 폴리곤 ' + d.siteCount + '개 중 가장 큰 것을 부지로 사용</div>'
+     + '<div class="hint">표(ATTRIB)가 실측이면 해치와 같고, 이미 대장면적으로 맞춰진 표면 해치보다 보정비율만큼 큽니다. 2등급지 = 표 × (2등급 ÷ NEINS 합계) × 보정.</div>';
+  document.getElementById('resCheck').innerHTML = c;
+}
+
+/* ══════════ 7. 엑셀 ══════════ */
+function envExcel(){
+  var R = ENV.result; if(!R) return;
+  var a = ENV.dxf.attrs;
+  var rows = [['국토환경성평가 × 경사도 면적표'], [], ['위치', (R.geo.addr || R.addr) + ' 일원'], ['경사도', '외주 AutoSlope 원본 · 평균 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '')],
+              ['대장면적(㎡)', R.daejang], ['환경등급', 'NEINS 국토환경성평가지도'], [], ['경사도', '전체(㎡)', '2등급지(㎡)', '2등급 × 15° 이상(㎡)']];
+  R.classes.forEach(function(x){ rows.push([x.cl.label, Math.round(x.all), Math.round(x.r2), x.r15 === null ? '' : Math.round(x.r15)]); });
+  rows.push(['합계', Math.round(R.sumAll), Math.round(R.sum2), Math.round(R.sum15)]);
+  var ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch:14 }, { wch:14 }, { wch:14 }, { wch:20 }];
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '면적표');
+  XLSX.writeFile(wb, '환경성평가_' + (R.geo.addr || R.addr).replace(/\s+/g, '_') + '.xlsx');
+}
+
+/* 테스트 도우미 — DXF 글자를 직접 넣어 돌릴 때 (파일 선택 없이) */
+window.envLoadText = envLoadText;
+</script>
+</body>
+</html>
