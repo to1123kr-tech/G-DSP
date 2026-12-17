@@ -904,6 +904,7 @@ function loadFiles(files){
       +' · 표고점 '+merged.surveys.length
       +(merged.waters.length?(' · 수계 '+merged.waters.length):'')+' ('+sec+'초)','#4ade80');
     toast(keep? (names.length+'장 추가 (총 '+totalSheets+'장)') : (names.length+'개 도엽을 합쳤어요'),'ok');
+    if(typeof _envAutoOnTerrain==='function') _envAutoOnTerrain();   /* 환경성평가 자동 모드 — 합친 뒤 분석까지 */
   }
   step();
 }
@@ -945,6 +946,7 @@ function loadFile(file){
         applyParsed(file.name, r, _app);
         S._sheetNames=(S._sheetNames||[]); S._sheetNames.push(file.name);
         _syncSheetList();
+        if(typeof _envAutoOnTerrain==='function') _envAutoOnTerrain();   /* 환경성평가 자동 모드 — 열리면 분석까지 */
         var sec=((Date.now()-t0)/1000).toFixed(1);
         if(typeof _ngiiMsg==='function'){
           if(r.contours && r.contours.length){
@@ -4465,6 +4467,7 @@ function _runEngine(){
   document.getElementById('cutSec').style.display='block';
   _syncDxfCuts();       /* 올린 도면에 분할선이 있으면 버튼으로 */
   toast('분석 완료 ― 평균경사도 '+result.avgSlope.toFixed(2)+'°');
+  if(typeof _envSendResult==='function') _envSendResult();   /* 환경성평가 자동 모드면 결과를 넘긴다 */
 }
 
 /* TIN 생성 (등고선 z=elev + 표고점 z=0 → Delaunay → 삼각형별 경사) */
@@ -5213,11 +5216,72 @@ window.addEventListener('message', function(ev){
     var na=document.getElementById('ngiiAddr');
     if(na && h.addr){ na.value=h.addr; NGII.autoFilled=false; NGII._lastAddr=h.addr; }
     switchPanel('terrain');
+    if(h.auto && /[?&]auto=1\b/.test(location.search)){ S._envAuto=true; S._envAddr=h.addr||''; _envAutoStart(); return; }
     toast('환경성평가 지도에서 허가지선을 받았어요 ('+h.parcels.length+'필지) — 「수치지형도 받기」를 누르세요','ok');
   }
   if(document.readyState==='complete') setTimeout(go,400);
   else window.addEventListener('load', function(){ setTimeout(go,400); });
 })();
+
+/* ══════════════════════════════════════════════════════════════
+   [2026-12-17] 환경성평가 화면 「분석」 한 번에 — 자동 모드(?from=env&auto=1)
+   허가지선을 받으면 → 수치지형도 받기를 바로 시작(폴더 권한이 이미 있으면 클릭 없이)
+   → 받은 지형도가 열리면 → 경사도 분석 → 결과(10m 격자 경사)를 환경성평가 화면으로 보낸다.
+   사람이 하는 것: 국토정보플랫폼 로그인·[허용], 폴더 권한이 풀려 있으면 시작 버튼 한 번.
+   ══════════════════════════════════════════════════════════════ */
+function _envAutoBanner(html){
+  var b=document.getElementById('envAutoBar');
+  if(!b){
+    b=document.createElement('div'); b.id='envAutoBar';
+    b.style.cssText='position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:9999;background:#0f3d34;border:2px solid #36cfc9;color:#e6fffb;padding:10px 18px;border-radius:10px;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.5);max-width:90vw';
+    document.body.appendChild(b);
+  }
+  b.innerHTML=html; b.style.display=html?'':'none';
+}
+function _envAutoStart(_n){
+  _n=_n||0;
+  /* 확장 연결 확인(PING 3초 간격) — 최대 9초 기다림 */
+  if(!NGII.extAlive){
+    if(_n<30){ _envAutoBanner('⏳ 경사도 자동 분석 — 지형도 확장 연결 확인 중…'); setTimeout(function(){ _envAutoStart(_n+1); },300); return; }
+    _envAutoBanner('⚠ 지형도 받기 확장이 없어요 — 지형도 DXF를 직접 열면(왼쪽 ② 지형도) 분석부터는 자동으로 이어집니다');
+    return;
+  }
+  var go=function(){ _envAutoBanner('⏳ 수치지형도 받는 중 — 국토정보플랫폼 탭에서 <b>로그인·[허용]</b>만 눌러 주세요. 나머지는 자동입니다'); ngiiStart(); };
+  var ask=function(){
+    _envAutoBanner('▶ <button id="envAutoGo" class="btn btn-pri" style="background:#36cfc9;color:#04201c;font-weight:700;padding:6px 16px">지형도 받기 시작</button> '
+      +'<span style="font-size:12px">지형도 폴더 권한 때문에 한 번 눌러야 해요</span>');
+    document.getElementById('envAutoGo').onclick=go;
+  };
+  /* 폴더 권한이 이미 있으면 클릭 없이 시작, 없으면 버튼 하나 (권한 요청은 사용자 클릭 안에서만 됨) */
+  (FSA.dir ? FSA.dir.queryPermission({mode:'readwrite'}) : (typeof _fsaRestore==='function' ? _fsaRestore().then(function(h){ return h?'granted':'prompt'; }) : Promise.resolve('prompt')))
+    .then(function(st){ if(st==='granted') go(); else ask(); })
+    .catch(ask);
+}
+/* 지형도가 열릴 때마다 부름 — 도엽이 여러 장 이어 열리므로 마지막 것 뒤 1.5초에 한 번 분석 */
+function _envAutoOnTerrain(){
+  if(!S._envAuto) return;
+  clearTimeout(S._envAutoT);
+  S._envAutoT=setTimeout(function(){
+    if(!S.permit || !S.contours || !S.contours.length) return;
+    _envAutoBanner('⏳ 경사도 분석 중…');
+    switchPanel('analyze');
+    runAnalysis();
+  },1500);
+}
+/* 분석이 끝나면 결과를 환경성평가 화면으로 */
+function _envSendResult(){
+  if(!S._envAuto || !S.gridCells || !S.gridCells.length) return;
+  var permitPts=S.effectivePermit ? S.effectivePermit : S.permit.pts;
+  var msg={ type:'gdsp_slope_result', t:Date.now(), addr:S._envAddr||'', avgSlope:S.avgSlope, bins:S.bins, totalArea:S.totalArea,
+            daejangArea:S.daejangArea||null, permit:permitPts.map(function(p){ return [p.x,p.y]; }),
+            cells:S.gridCells.map(function(g){ return [g.minX,g.minY,g.maxX,g.maxY,g.slope]; }) };
+  var sent=false;
+  try{ if(window.opener && !window.opener.closed){ window.opener.postMessage(msg, location.protocol==='file:'?'*':location.origin); sent=true; } }catch(e){}
+  try{ localStorage.setItem('gdsp_slope_to_env', JSON.stringify(msg)); sent=true; }catch(e){}
+  _envAutoBanner(sent ? '✅ 경사도 분석 완료 — 평균 '+S.avgSlope.toFixed(2)+'° · 결과를 환경성평가 화면으로 보냈어요 (이 창은 닫아도 됩니다)'
+                      : '⚠ 결과를 보내지 못했어요 — 환경성평가 화면을 다시 열어 주세요');
+  try{ if(window.opener && !window.opener.closed) window.opener.focus(); }catch(e){}
+}
 </script>
 </body>
 </html>

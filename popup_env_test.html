@@ -20,7 +20,18 @@ body{background:var(--bg);color:var(--txt);font-family:'Pretendard','Malgun Goth
 .top{display:flex;align-items:center;gap:10px;padding:11px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
 .top b{color:var(--ok);font-size:15px}
 .top .tag{font-size:11px;color:var(--warn);border:1px solid rgba(255,209,102,.35);padding:2px 8px;border-radius:99px}
-.wrap{max-width:980px;margin:0 auto;padding:16px}
+/* 화면 둘로 — 왼쪽 입력·결과, 오른쪽 환경성평가 지도(바로 열림) (사용자 12-17) */
+body{height:100vh;display:flex;flex-direction:column}
+.top{flex:none}
+.split{flex:1;min-height:0;display:flex}
+.wrap{flex:0 0 46%;min-width:0;padding:10px 12px;overflow-y:auto}
+.mapside{flex:1;min-width:0;border-left:1px solid var(--line);background:#0b0e16}
+.mapside iframe{width:100%;height:100%;border:0;display:block}
+@media(max-width:1100px){body{height:auto;display:block}.split{display:block}.mapside{height:75vh;border-left:0;border-top:1px solid var(--line)}}
+/* 경사도 파일 놓는 칸 — 눈에 보이게 */
+#dropZone{display:block;border:2px dashed rgba(54,207,201,.45);border-radius:8px;padding:12px;text-align:center;color:var(--dim);font-size:12.5px;cursor:pointer;margin-bottom:6px}
+#dropZone b{color:var(--pri)}
+#dropZone:hover,body.dropping #dropZone{border-color:var(--pri);background:rgba(54,207,201,.08);color:var(--txt)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:12px}
 .card h2{font-size:13px;color:var(--pri);margin-bottom:10px;font-weight:600}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
@@ -60,9 +71,7 @@ td.dim{color:#5d667a}
 details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6px}
 #res{display:none}
 /* 끌어다 놓는 중 — 파일 칸 강조 */
-#dropHint{display:none;border:2px dashed var(--pri);border-radius:8px;padding:14px;text-align:center;color:var(--pri);font-weight:600;margin-top:8px}
-body.dropping #dropHint{display:block}
-@media print{.top,.noprint{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #999;background:#fff}
+@media print{.top,.noprint,.mapside{display:none!important}body{background:#fff;color:#000;height:auto;display:block}.split{display:block}.card{border:1px solid #999;background:#fff}
   th,td{border-bottom:1px solid #ccc;color:#000}.mc{background:#f3f3f3}.mc b{color:#000}
   .mc.hero{background:#fff;border:3px solid #d00000}.mc.hero b,.mc.hero small,.mc.hero em,td.ov,th.ov{color:#d00000}}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
@@ -72,20 +81,27 @@ body.dropping #dropHint{display:block}
 <div class="top">
   <b>🌳 국토환경성평가 × 경사도</b>
   <span class="tag">테스트</span>
-  <!-- 지도 버튼 — 오른쪽 끝에 있으면 못 찾는다(사용자 12-17) → 머리줄 가운데, 눈에 띄게 -->
-  <a href="popup_env_map.html" target="_blank" class="btn pri noprint" style="margin:0 auto;text-decoration:none;font-size:14px;padding:8px 22px;box-shadow:0 0 0 2px rgba(54,207,201,.35)">🗺 환경성평가 지도 열기 — 필지 클릭 · 등급 · NEINS 원본</a>
+  <span class="hint noprint" style="margin-left:auto">오른쪽 지도에서 필지를 누르면 지번이 들어갑니다</span>
+  <a href="popup_env_map.html" target="_blank" class="btn noprint" style="text-decoration:none;font-size:12px;padding:5px 10px">↗ 지도 새 창</a>
 </div>
+<div class="split">
 <div class="wrap">
 
   <!-- ① 입력 -->
   <div class="card noprint">
-    <h2>① 외주 경사도 파일 · 위치</h2>
+    <h2>① 위치 · 분석</h2>
     <div class="row">
-      <label>경사도 파일</label>
-      <input type="file" id="envFile" accept=".dxf,.dwg" onchange="envOnFile(this)">
+      <label>지번</label>
+      <input type="text" id="envAddr" oninput="ENV.sel = null" onchange="envMapGoto(this.value)">
     </div>
-    <div class="hint">외주에게 받은 AutoSlope 원본(평균경사분석도). <b>DXF · DWG 둘 다</b> 됩니다 — <b>이 창에 끌어다 놓아도 됩니다</b>. DWG는 서버에서 DXF로 자동 변환합니다.</div>
-    <div id="dropHint">여기에 놓으세요 — 경사도 DXF · DWG</div>
+    <div class="row">
+      <label>대장면적(㎡)</label>
+      <input type="number" id="envDaejang" step="0.01" placeholder="지도에서 필지를 누르거나 경사도 파일을 놓으면 들어갑니다" oninput="ENV.daejangTouched = true">
+    </div>
+    <!-- 경사도 파일은 있으면 쓰고, 없으면 지형도를 받아 자동 분석 -->
+    <label id="dropZone" for="envFile">경사도 도면이 있으면 <b>여기에 끌어다 놓기</b>(DXF·DWG) 또는 눌러서 고르기<br>
+      <span class="hint">없으면 그냥 「분석」 — 수치지형도를 받아 경사도부터 자동으로 계산합니다</span></label>
+    <input type="file" id="envFile" accept=".dxf,.dwg" onchange="envOnFile(this)" style="display:none">
     <div class="msg" id="fileMsg"></div>
     <!-- 도면 위치 확인: 좌표로 찾은 주소를 보여주고 "여기가 맞나요?" -->
     <div id="placeBox" style="display:none"></div>
@@ -98,17 +114,10 @@ body.dropping #dropHint{display:block}
         <span style="margin-left:auto"><span style="color:#3b82f6">━</span> 허가지선(부지경계)</span>
       </div>
     </div>
-    <div class="row" style="margin-top:10px">
-      <label>지번</label>
-      <input type="text" id="envAddr" placeholder="화성시 안녕동 112-104">
-    </div>
-    <div class="row">
-      <label>대장면적(㎡)</label>
-      <input type="number" id="envDaejang" step="0.01" placeholder="파일을 올리면 경사도 표 면적이 들어갑니다" oninput="ENV.daejangTouched = true">
-    </div>
-    <div class="hint">부지가 필지 하나 전체면 계산할 때 <b>토지대장 면적으로 자동</b>으로 바뀝니다. 여러 필지·필지 일부면 대장(공부)면적을 직접 넣으세요.</div>
-    <div class="row" style="margin-top:10px">
-      <button class="btn pri" id="envRun" onclick="envRun()" disabled>계산하기</button>
+    <div class="hint">부지가 필지 하나 전체면 <b>토지대장 면적으로 자동</b>으로 바뀝니다. 필지 일부면 대장(공부)면적을 직접 넣으세요.</div>
+    <div class="row" style="margin-top:8px">
+      <button class="btn pri" id="envRun" onclick="envGo()" style="font-size:14px;padding:9px 26px">분석</button>
+      <span class="hint" id="goHint"></span>
     </div>
   </div>
 
@@ -158,6 +167,8 @@ body.dropping #dropHint{display:block}
   </div>
 
 </div>
+<div class="mapside noprint"><iframe id="envMapFrame" src="popup_env_map.html?embed=1" title="환경성평가 지도"></iframe></div>
+</div>
 <script>
 /* ══════════════════════════════════════════════════════════════
    국토환경성평가 × 외주 경사도 — 2등급지 / 15° 이상 중첩 면적 자동 산정 [테스트]
@@ -194,7 +205,103 @@ var ENV_WMS = API + '/api/ecvam-wms';
    독정리 산128-2 부지 안 픽셀 면적 2등급 4,940 / 3등급 1,545 ↔ NEINS 분석 4,942 / 1,531 */
 var ENV_PAL = [ [1, 51,102,0], [2, 153,204,0], [3, 204,204,0], [4, 204,153,0], [5, 204,0,0] ];
 var ENV_GCOL = { 1:'#336600', 2:'#99cc00', 3:'#cccc00', 4:'#cc9900', 5:'#cc0000' };
-var ENV = { dxf:null, fileName:'', result:null };
+var ENV = { dxf:null, fileName:'', result:null, sel:null, autoT:0 };
+
+/* ══════════ 0. 「분석」 한 번에 (사용자 12-17) ══════════
+   경사도 도면을 놓았으면 그것으로, 없으면 경사도 창(popup_slope)을 자동 모드로 열어
+   허가지선 → 수치지형도 받기(국토정보플랫폼 로그인·[허용]만 사람이) → 열기 → 경사도 분석까지 돌리고
+   결과(10m 격자 경사)를 받아 이 화면에서 등급 중첩까지 이어서 계산한다. */
+function envGo(){
+  if(/^(읽는 중|DWG → DXF 변환 중)/.test(document.getElementById('fileMsg').textContent)){ alert('경사도 파일을 읽는 중이에요 — 잠깐 뒤 다시 누르세요'); return; }
+  if(ENV.dxf && ENV.dxfOk && !ENV.dxf.auto) return envRun();
+  envAuto();
+}
+/* 지번을 넣으면 오른쪽 지도도 그 필지로 (지도가 필지를 고르면 대장면적까지 다시 넘어온다) */
+function envMapGoto(q){
+  q = String(q || '').trim(); if(!q) return;
+  var f = document.getElementById('envMapFrame');
+  try{ f.contentWindow.postMessage({ type:'gdsp_env_goto', q:/화성/.test(q) ? q : '경기도 화성시 ' + q }, location.protocol === 'file:' ? '*' : location.origin); }catch(e){}
+}
+/* 오른쪽 지도에서 고른 필지 (popup_env_map?embed=1 이 보냄) */
+window.addEventListener('message', function(ev){
+  if(ev.origin !== location.origin && location.protocol !== 'file:') return;
+  var m = ev.data || {};
+  if(m.type === 'gdsp_env_sel' && m.parcels && m.parcels.length){
+    ENV.sel = m;
+    document.getElementById('envAddr').value = m.addr || '';
+    if(m.daejang > 0 && !ENV.dxfOk){ document.getElementById('envDaejang').value = m.daejang; ENV.daejangTouched = false; }
+    document.getElementById('goHint').textContent = '지도에서 ' + m.parcels.length + '필지 선택됨 — 「분석」을 누르세요';
+  }
+  if(m.type === 'gdsp_slope_result') envSlopeResult(m);
+});
+/* 경사도 창이 결과를 저장소에 남긴 경우(창 연결이 끊겼을 때) */
+window.addEventListener('storage', function(ev){
+  if(ev.key !== 'gdsp_slope_to_env' || !ev.newValue) return;
+  try{ envSlopeResult(JSON.parse(ev.newValue)); }catch(e){}
+});
+/* 지번 → 필지 경계(중부원점 5186) · 대장면적 */
+async function envParcelOf(addr){
+  var q = /화성/.test(addr) ? addr : '경기도 화성시 ' + addr;
+  var s = await (await fetch(API + '/api/vw-search?query=' + encodeURIComponent(q))).json();
+  var norm = function(t){ return String(t || '').replace(/\s|경기도|화성시|화성특례시|만세구|효행구|동탄구|병점구|번지$/g, ''); };
+  var it = (s.items || []).filter(function(x){ return norm(x.parcel) === norm(q); })[0] || (s.items || [])[0];
+  if(!it) throw new Error('지번을 찾지 못했어요 — 오른쪽 지도에서 필지를 눌러 주세요');
+  var w = await (await fetch(API + '/api/wfs?pnu=' + it.pnu)).json();
+  var g = (w.features || [])[0] && w.features[0].geometry;
+  if(!g) throw new Error('필지 경계를 받지 못했어요');
+  var polys = g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates], big = null, ba = 0;
+  polys.forEach(function(pl){ var r = pl[0].map(function(c){ return proj4('EPSG:4326', 'EPSG:5186', c); }); var a = Math.abs(envRingArea(r)); if(a > ba){ ba = a; big = r; } });
+  var f = big[0], l = big[big.length - 1]; if(f[0] === l[0] && f[1] === l[1]) big.pop();
+  return { addr:it.parcel, parcels:[{ jibun:it.parcel, pnu:it.pnu, ring:big.map(function(c){ return { x:c[0], y:c[1] }; }) }] };
+}
+async function envAuto(){
+  var addr = document.getElementById('envAddr').value.trim();
+  if(!ENV.sel && !addr){ alert('지번을 넣거나 오른쪽 지도에서 필지를 누르세요'); return; }
+  /* 팝업은 클릭 안에서 바로 연다(기다렸다 열면 막힘) — 필지는 그 뒤에 넘긴다 */
+  var w = window.open('about:blank', 'gdsp_slope_env', 'width=1400,height=900,resizable=yes,scrollbars=yes');
+  document.getElementById('stepCard').style.display = '';
+  document.getElementById('steps').innerHTML = '';
+  document.getElementById('res').style.display = 'none';
+  try{
+    var p = ENV.sel && (!addr || addr === ENV.sel.addr) ? ENV.sel : await envParcelOf(addr);
+    envStep('auto', '경사도 자동 분석 시작 — ' + p.addr + ' (' + p.parcels.length + '필지)', 'ok');
+    if(p !== ENV.sel) envMapGoto(p.addr);
+    localStorage.setItem('gdsp_env_to_slope', JSON.stringify({ t:Date.now(), addr:p.addr, parcels:p.parcels, auto:true }));
+    try{ localStorage.removeItem('gdsp_slope_to_env'); }catch(e){}
+    ENV.autoT = Date.now(); ENV.autoAddr = p.addr;
+    if(w) w.location.href = 'popup_slope.html?from=env&auto=1';
+    else window.open('popup_slope.html?from=env&auto=1', 'gdsp_slope_env');
+    envStep('dem', '수치지형도 받는 중 — 새 창의 국토정보플랫폼에서 로그인·[허용]만 눌러 주세요. 나머지는 자동입니다', 'run');
+  }catch(e){
+    if(w) w.close();
+    envStep('auto', e.message, 'err');
+  }
+}
+/* 경사도 창 결과 → 경사도 도면과 같은 꼴(구간 해치 · 부지경계 · 표)로 바꿔 기존 계산에 그대로 태운다 */
+function envFromSlope(r){
+  var attrs = { AREA:String(r.totalArea), AVERAGESLP:(+r.avgSlope).toFixed(2), DATE:new Date().toISOString().slice(0, 10), WRITER:'수치지형도 자동 분석' };
+  ENV_CLASSES.forEach(function(cl, i){ attrs[cl.tag] = String(r.bins[i] || 0); });
+  var hatches = r.cells.map(function(c){
+    var i = Math.min(Math.floor(c[4] / 5), 8);
+    return { layer:ENV_CLASSES[i].lay, loops:[{ flag:3, pts:[[c[0], c[1]], [c[2], c[1]], [c[2], c[3]], [c[0], c[3]]] }] };
+  });
+  var site = r.permit.map(function(p){ return [p[0], p[1]]; });
+  return { attrs:attrs, attrSrc:'지형도 분석', site:site, siteArea:Math.abs(envRingArea(site)), siteCount:1, hatches:hatches, scale:1, real:true, auto:true };
+}
+function envSlopeResult(r){
+  if(!r || !r.cells || !r.cells.length || !(r.t >= ENV.autoT - 1000)) return;
+  if(ENV._lastSlopeT === r.t) return;           /* 메시지와 저장소로 두 번 올 수 있다 */
+  ENV._lastSlopeT = r.t;
+  ENV.dxf = envFromSlope(r); ENV.dxfOk = true; ENV.fileName = '수치지형도 자동 분석';
+  if(r.addr) document.getElementById('envAddr').value = r.addr;
+  var dj = r.daejangArea > 0 ? r.daejangArea : r.totalArea;
+  if(!ENV.daejangTouched || !(parseFloat(document.getElementById('envDaejang').value) > 0)) document.getElementById('envDaejang').value = (+dj).toFixed(2);
+  document.getElementById('stepCard').style.display = '';
+  envStep('dem', '경사도 분석 받음 — 평균 ' + (+r.avgSlope).toFixed(2) + '° · 격자 ' + r.cells.length + '칸 · 면적 ' + envFmt(r.totalArea) + '㎡', 'ok');
+  document.getElementById('fileMsg').innerHTML = '<span class="okc">✅ 경사도 자동 분석</span> · 평균경사 <b>' + (+r.avgSlope).toFixed(2) + '°</b>';
+  try{ window.focus(); }catch(e){}
+  envRun();
+}
 
 /* ── 진행 표시 ── */
 function envStep(id, text, cls){
@@ -232,8 +339,7 @@ function envOnFile(inp){ envOpenFile(inp.files && inp.files[0]); }
 
 function envOpenFile(f){
   var msg = document.getElementById('fileMsg');
-  ENV.dxf = null;
-  document.getElementById('envRun').disabled = true;
+  ENV.dxf = null; ENV.dxfOk = false;
   if(!f) return;
   if(/\.dwg$/i.test(f.name)){
     /* DWG → 서버(/api/dwg2dxf, LibreDWG)에서 DXF로 바꿔 받은 뒤 DXF와 똑같이 읽는다 (2026-12-17) */
@@ -281,7 +387,7 @@ function envLoadText(text, name){
     var dj = document.getElementById('envDaejang');
     ENV.daejangTouched = false;
     dj.value =a.AREA ? parseFloat(a.AREA).toFixed(2) : d.siteArea ? d.siteArea.toFixed(2) : '';
-    document.getElementById('envRun').disabled = !ok;
+    ENV.dxfOk = ok;
     if(ok) envGuessPlace();
   }catch(e){
     console.error(e);
@@ -820,7 +926,7 @@ function envRender(){
   h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum3) + '</td><td class="ov" style="font-size:15px">' + envFmt(R.sum15) + '</td></tr>';
   document.getElementById('resTable').innerHTML = h;
   document.getElementById('resSrc').textContent =
-    '경사도: 외주 AutoSlope 원본' + (a.WRITER ? ' (' + a.WRITER + ')' : '') + ', 작성일 ' + (a.DATE || '–')
+    (d.auto ? '경사도: 수치지형도 자동 분석(10m 격자)' : '경사도: 외주 원본' + (a.WRITER ? ' (' + a.WRITER + ')' : '')) + ', 작성일 ' + (a.DATE || '–')
     + ' · 환경등급: NEINS 국토환경성평가지도 · 대장면적 보정 ×' + R.K.toFixed(6) + ' · 단위 ㎡';
 
   /* 계산 근거 */
@@ -1073,7 +1179,7 @@ function envMapSvg(kind){
     var x = 14, yy = y + 34 + i * 20;
     o += '<g transform="translate(' + x + ',' + (yy - 10) + ')">' + it[0] + '<text x="26" y="11" font-size="13">' + it[1] + '</text></g>';
   });
-  o += '<text x="' + (W - 14) + '" y="' + (H + LH - 8) + '" font-size="10.5" fill="#666" text-anchor="end">환경등급: NEINS 국토환경성평가지도 · 경사도: 외주 AutoSlope · 면적은 대장면적 보정(×' + K.toFixed(4) + ')</text>';
+  o += '<text x="' + (W - 14) + '" y="' + (H + LH - 8) + '" font-size="10.5" fill="#666" text-anchor="end">환경등급: NEINS 국토환경성평가지도 · 경사도: ' + (ENV.dxf && ENV.dxf.auto ? '수치지형도 자동 분석' : '외주 원본') + ' · 면적은 대장면적 보정(×' + K.toFixed(4) + ')</text>';
   return o + '</svg>';
 }
 
@@ -1138,7 +1244,7 @@ function envMapDxf(real){
 function envExcel(){
   var R = ENV.result; if(!R) return;
   var a = ENV.dxf.attrs;
-  var rows = [['국토환경성평가 × 경사도 면적표'], [], ['위치', (R.geo.addr || R.addr) + ' 일원'], ['경사도', '외주 AutoSlope 원본 · 평균 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '')],
+  var rows = [['국토환경성평가 × 경사도 면적표'], [], ['위치', (R.geo.addr || R.addr) + ' 일원'], ['경사도', (ENV.dxf && ENV.dxf.auto ? '수치지형도 자동 분석' : '외주 원본') + ' · 평균 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '')],
               ['대장면적(㎡)', R.daejang], ['환경등급', 'NEINS 국토환경성평가지도'], [], ['경사도', '전체(㎡)', '2등급지(㎡)', '3등급지(㎡)', '중첩지 = 2등급 × 15° 이상(㎡)']];
   R.classes.forEach(function(x){ rows.push([x.cl.label, Math.round(x.all), Math.round(x.r2), Math.round(x.r3), x.r15 === null ? '' : Math.round(x.r15)]); });
   rows.push(['합계', Math.round(R.sumAll), Math.round(R.sum2), Math.round(R.sum3), Math.round(R.sum15)]);

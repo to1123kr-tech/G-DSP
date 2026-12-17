@@ -167,6 +167,7 @@ var GRADES = ['1등급', '2등급', '3등급', '4등급', '5등급'];
 var GCOL = { '1등급':'#336600', '2등급':'#99cc00', '3등급':'#cccc00', '4등급':'#cc9900', '5등급':'#cc0000', '평가외':'#bbb', '등급외':'#bbb' };
 var NEINS_LAYERS = [ ['LY000006', '국토환경성평가지도', 'nem_ecvam'], ['LY000007', '법제적 평가결과', 'nem_ecvam_law'], ['LY000008', '환경·생태적 평가결과', 'nem_ecvam_eco'] ];
 var M = { multi:false, sel:[], result:null };
+var EMBED = window.parent !== window;   /* 환경성평가 화면(popup_env_test) 오른쪽 칸에 들어간 경우 */
 
 function toast(t, ms){ var el = document.getElementById('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(function(){ el.style.display = 'none'; }, ms || 2600); }
 function busy(t){ var el = document.getElementById('busy'); el.textContent = t || ''; el.style.display = t ? 'block' : 'none'; }
@@ -305,6 +306,13 @@ function mGoto(it){
   map.getView().setCenter(c); map.getView().setZoom(18);
   clearTimeout(cadTimer); loadCad();
 }
+/* 환경성평가 화면(왼쪽)에서 지번을 넣으면 이 지도도 그 필지로 간다 — 고른 필지는 다시 왼쪽으로 넘어간다 */
+window.addEventListener('message', function(ev){
+  var m = ev.data || {};
+  if(!EMBED || m.type !== 'gdsp_env_goto' || !m.q) return;
+  if(ev.origin !== location.origin && location.protocol !== 'file:') return;
+  document.getElementById('q').value = m.q; mSearch();
+});
 cadSrc.on('addfeature', function(){
   if(!M._pickAt) return;
   clearTimeout(M._pickT);
@@ -403,6 +411,9 @@ async function mAnalyze(){
                  daejang:lands.every(function(x){ return x && x.area > 0; }) ? lands.reduce(function(t, x){ return t + x.area; }, 0) : null,
                  time:new Date() };
     showPop();
+    /* 환경성평가 화면 오른쪽에 들어가 있으면(embed) 고른 필지를 왼쪽 「분석」으로 넘긴다 */
+    if(EMBED) window.parent.postMessage({ type:'gdsp_env_sel', addr:addrOf(sel), parcels:slopeParcels(M.result), daejang:M.result.daejang },
+                                        location.protocol === 'file:' ? '*' : location.origin);
   }catch(e){ console.error(e); toast(e.message, 4000); }
   busy('');
 }
@@ -510,17 +521,20 @@ function mNeinsOriginal(){
 
 /* ══════════ 6. 경사도 분석 → popup_slope 로 허가지선 넘기기 ══════════
    필지마다 바깥 고리(가장 큰 조각)를 5186 {x,y} 로. popup_slope 가 합쳐서 허가지선 확정 → 지형도 탭 */
-function mSlope(){
-  var R = M.result; if(!R) return;
-  var parcels = R.sel.map(function(p){
+function slopeParcels(R){
+  return R.sel.map(function(p){
     var big = p.coords[0], ba = 0;
     p.coords.forEach(function(poly){ var a = ringArea(to5186(poly[0])); if(a > ba){ ba = a; big = poly; } });
     var ring = to5186(big[0]); var f = ring[0], l = ring[ring.length - 1]; if(f[0] === l[0] && f[1] === l[1]) ring.pop();
     return { jibun:p.jibun, pnu:p.pnu || null, ring:ring.map(function(c){ return { x:c[0], y:c[1] }; }) };
   });
-  try{ localStorage.setItem('gdsp_env_to_slope', JSON.stringify({ t:Date.now(), addr:R.sel[0].addr || '', parcels:parcels })); }
+}
+function mSlope(){
+  var R = M.result; if(!R) return;
+  /* 환경성평가 화면 안(embed)이면 경사도도 자동 모드 — 끝나면 결과가 왼쪽으로 간다 */
+  try{ localStorage.setItem('gdsp_env_to_slope', JSON.stringify({ t:Date.now(), addr:R.sel[0].addr || '', parcels:slopeParcels(R), auto:EMBED })); }
   catch(e){ toast('브라우저 저장소를 쓸 수 없어요'); return; }
-  window.open('popup_slope.html?from=env', 'gdsp_slope_env', 'width=1400,height=900,resizable=yes,scrollbars=yes');
+  window.open('popup_slope.html?from=env' + (EMBED ? '&auto=1' : ''), 'gdsp_slope_env', 'width=1400,height=900,resizable=yes,scrollbars=yes');
 }
 </script>
 </body>
