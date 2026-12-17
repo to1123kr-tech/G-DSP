@@ -170,6 +170,41 @@ def ecvam_wms_proxy():
         logger.error(f"[ecvam-wms] {e}")
         return b'', 404
 
+@app.route('/api/dwg2dxf', methods=['POST'])
+def dwg2dxf_convert():
+    """DWG → DXF 변환 (환경성평가 화면에 DWG를 끌어다 놓을 때, 2026-12-17)
+    LibreDWG 의 dwg2dxf 를 쓴다 — 서버에 설치 필요: sudo apt install libredwg-tools
+    본문 = DWG 파일 그대로(바이너리). 응답 = DXF 바이트 (한글 인코딩은 화면에서 판별)
+    """
+    import shutil as _sh, subprocess as _sp, tempfile as _tmp
+    exe = _sh.which('dwg2dxf')
+    if not exe:
+        return jsonify({"ok": False, "error": "서버에 DWG 변환기(dwg2dxf, LibreDWG)가 아직 없습니다 — AutoCAD에서 DXF로 저장해 올려주세요"}), 501
+    data = request.get_data()
+    if not data or len(data) > 40 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "파일이 없거나 너무 큽니다 (40MB까지)"}), 400
+    if not data[:4] == b'AC10':
+        return jsonify({"ok": False, "error": "DWG 파일이 아닙니다"}), 400
+    try:
+        with _tmp.TemporaryDirectory() as td:
+            src, dst = os.path.join(td, 'in.dwg'), os.path.join(td, 'out.dxf')
+            with open(src, 'wb') as f:
+                f.write(data)
+            p = _sp.run([exe, '-y', '-o', dst, src], capture_output=True, timeout=120)
+            if not os.path.exists(dst) or os.path.getsize(dst) < 100:
+                err = (p.stderr or b'').decode('utf-8', 'replace')[-300:]
+                logger.error(f"[dwg2dxf] 실패 {p.returncode} {err}")
+                return jsonify({"ok": False, "error": "변환 실패 — AutoCAD에서 DXF로 저장해 올려주세요", "detail": err}), 500
+            with open(dst, 'rb') as f:
+                out = f.read()
+        logger.info(f"[dwg2dxf] {data[:6]} {len(data)}B → {len(out)}B")
+        return out, 200, {'Content-Type': 'application/octet-stream'}
+    except _sp.TimeoutExpired:
+        return jsonify({"ok": False, "error": "변환 시간 초과 (2분)"}), 504
+    except Exception as e:
+        logger.error(f"[dwg2dxf] {e}")
+        return jsonify({"ok": False, "error": str(e)}), 500
+
 @app.route('/api/geo-map')
 @cache.cached(timeout=3600, query_string=True)
 def geo_map_proxy():
@@ -2376,10 +2411,12 @@ def cad_box():
                     if bu and str(bu) not in ("0", "0000", ""):
                         try: jibun += "-" + str(int(bu))
                         except: jibun += "-" + str(bu)
+            # pnu·addr 추가 (2026-12-17) — 환경성평가 지도(popup_env_map)에서 필지 클릭 → 대장면적·NEINS 주소에 씀.
+            # 기존 화면은 jibun 만 읽으므로 영향 없음
             out.append({
                 "type": "Feature",
                 "geometry": f.get("geometry"),
-                "properties": {"jibun": jibun}
+                "properties": {"jibun": jibun, "pnu": props.get("pnu") or "", "addr": props.get("addr") or ""}
             })
         return jsonify({"type": "FeatureCollection", "features": out})
     except Exception as e:

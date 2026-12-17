@@ -5186,6 +5186,38 @@ window.addEventListener('message', function(ev){
   if(document.readyState==='complete') setTimeout(go,80);
   else window.addEventListener('load', function(){ setTimeout(go,80); });
 })();
+
+/* ══════════════════════════════════════════════════════════════
+   [TEST 2026-12-17] 환경성평가 지도(popup_env_map)에서 넘어온 허가지선 받기
+   주소에 ?from=env 가 있고 localStorage 'gdsp_env_to_slope'(10분 안)가 있으면
+   → 필지들을 허가지선으로 확정(합침) → 대장면적 조회 → 지형도 탭 + 지번 채움.
+   지형도 받기는 폴더 권한 때문에 사용자 클릭이 필요해서 버튼만 누르게 둔다.
+   ══════════════════════════════════════════════════════════════ */
+(function _envHandoff(){
+  if(!/[?&]from=env\b/.test(location.search)) return;
+  function go(_n){
+    _n=_n||0;
+    if(typeof proj4==='undefined' || !_cadInitProj()){ if(_n<50) setTimeout(function(){ go(_n+1); },100); return; }
+    var raw=null;
+    try{ raw=localStorage.getItem('gdsp_env_to_slope'); localStorage.removeItem('gdsp_env_to_slope'); }catch(e){}
+    var h=null; try{ h=JSON.parse(raw); }catch(e){}
+    if(!h || !h.parcels || !h.parcels.length || !(Date.now()-h.t < 10*60*1000)){
+      toast('환경성평가 지도에서 넘어온 필지 정보가 없어요 — 다시 눌러주세요','err'); return;
+    }
+    S._permitSrc=h.parcels; S.permitMerge=true; S.daejangArea=null;
+    _applyPermitFrom(h.parcels);
+    var c=_permitCentroid(), ll=c && tm5186toWgs84(c.x, c.y);
+    if(ll) _gotoLngLat(ll[0], ll[1], h.addr||'');
+    permitFetchDaejang();
+    /* 지번 칸: 넘어온 전체 주소를 먼저 넣어 둔다 (autoFilled=false → 자동채움이 덮지 않음) */
+    var na=document.getElementById('ngiiAddr');
+    if(na && h.addr){ na.value=h.addr; NGII.autoFilled=false; NGII._lastAddr=h.addr; }
+    switchPanel('terrain');
+    toast('환경성평가 지도에서 허가지선을 받았어요 ('+h.parcels.length+'필지) — 「수치지형도 받기」를 누르세요','ok');
+  }
+  if(document.readyState==='complete') setTimeout(go,400);
+  else window.addEventListener('load', function(){ setTimeout(go,400); });
+})();
 </script>
 </body>
 </html>

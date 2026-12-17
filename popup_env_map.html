@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🌳 환경성평가 지도 (테스트)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@7.5.2/ol.css">
+<script src="https://cdn.jsdelivr.net/npm/ol@7.5.2/dist/ol.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+:root{
+  --bg:#0d1018;--panel:#13182a;--panel2:#1a2034;--line:rgba(255,255,255,.08);
+  --txt:#e6eaf2;--dim:#8a93a8;--pri:#36cfc9;--ok:#06d6a0;--warn:#ffd166;--err:#ff6b8a;
+  --g1:#336600;--g2:#99cc00;--g3:#cccc00;--g4:#cc9900;--g5:#cc0000
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--txt);font-family:'Pretendard','Malgun Gothic',sans-serif;font-size:13px;line-height:1.5;overflow:hidden}
+#map{position:absolute;left:300px;top:0;right:0;bottom:0;background:#0b0e16}
+#side{position:absolute;left:0;top:0;bottom:0;width:300px;background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:12px 12px 30px}
+#side h1{font-size:15px;color:var(--ok);margin-bottom:2px}
+#side .tag{font-size:10.5px;color:var(--warn);border:1px solid rgba(255,209,102,.35);padding:1px 7px;border-radius:99px;margin-left:6px;vertical-align:2px}
+.sec{background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px}
+.sec h2{font-size:12px;color:var(--pri);margin-bottom:8px;font-weight:600}
+input[type=text]{background:#0f1322;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:7px 8px;font-size:12.5px;width:100%}
+.btn{background:#222a42;border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:7px 10px;cursor:pointer;font-size:12px;white-space:nowrap}
+.btn:hover{border-color:var(--pri)}
+.btn.pri{background:#0f6e56;border-color:#0f6e56;color:#fff;font-weight:600}
+.btn.on{background:#155e75;border-color:var(--pri)}
+.btn:disabled{opacity:.45;cursor:default}
+.row{display:flex;gap:6px;align-items:center}
+.hint{font-size:11px;color:var(--dim);line-height:1.6;margin-top:6px}
+#results div{padding:5px 6px;border-radius:5px;cursor:pointer;font-size:12px}
+#results div:hover{background:#26304c}
+/* 레이어 창 (NEINS 레이어 선택 보기 창과 같은 구성: 순서 ▲▼ · 진하기 % · 켜고 끄기) */
+.lyr{border-top:1px solid var(--line);padding:7px 0}
+.lyr:first-of-type{border-top:0;padding-top:0}
+.lyr .nm{font-size:12px;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center}
+.lyr .ctl{display:flex;gap:5px;align-items:center}
+.ord{width:22px;height:22px;border-radius:4px;border:1px solid var(--line);background:#0f1322;color:var(--dim);cursor:pointer;font-size:10px}
+.ord:hover{color:var(--txt)}
+.pct{display:flex;align-items:center;border:1px solid var(--line);border-radius:5px;overflow:hidden}
+.pct input{width:42px;background:#0f1322;border:0;color:var(--txt);text-align:right;padding:3px 4px;font-size:12px}
+.pct span{padding:0 5px;color:var(--dim);font-size:11px}
+.pct button{border:0;background:#222a42;color:var(--dim);width:18px;height:24px;cursor:pointer;font-size:9px}
+.sw{position:relative;width:34px;height:18px;border-radius:99px;background:#3a4258;cursor:pointer;flex:none;margin-left:auto}
+.sw::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;transition:.15s}
+.sw.on{background:#2563eb}.sw.on::after{left:18px}
+select{background:#0f1322;border:1px solid var(--line);color:var(--txt);border-radius:5px;padding:3px 5px;font-size:11.5px}
+.legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px;font-size:11px;color:var(--dim)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:-1px}
+#selList div{display:flex;justify-content:space-between;font-size:11.5px;padding:2px 0;color:var(--dim)}
+#selList b{color:var(--txt);font-weight:600}
+#selList a{color:var(--err);cursor:pointer;text-decoration:none;margin-left:6px}
+/* 지도 위 팝업 */
+.pop{background:#fff;color:#111;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);padding:12px 14px;min-width:270px;max-width:340px;font-size:12.5px;position:relative}
+.pop::after{content:'';position:absolute;left:50%;bottom:-8px;margin-left:-8px;border:8px solid transparent;border-top-color:#fff;border-bottom:0}
+.pop h3{font-size:13.5px;margin-bottom:2px;padding-right:18px}
+.pop .x{position:absolute;right:8px;top:6px;cursor:pointer;color:#888;font-size:15px}
+.pop .sub{color:#666;font-size:11.5px;margin-bottom:8px}
+.pop table{width:100%;border-collapse:collapse;font-size:12px}
+.pop td{padding:3px 2px;border-bottom:1px solid #eee}
+.pop td:nth-child(2),.pop td:nth-child(3){text-align:right}
+.pop .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.pop .btns{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+.pop .btns button{flex:1;border:1px solid #cdd3e0;background:#f4f6fb;border-radius:6px;padding:6px 6px;cursor:pointer;font-size:11.5px;white-space:nowrap}
+.pop .btns button.p{background:#0f6e56;border-color:#0f6e56;color:#fff;font-weight:600}
+/* 상세 결과 (NEINS 분석 결과 화면과 같은 구성 — 흰 바탕 · 출력용) */
+#detail{position:absolute;right:0;top:0;bottom:0;width:min(760px,100%);background:#f3f4f7;color:#111;overflow:auto;display:none;z-index:20;box-shadow:-8px 0 24px rgba(0,0,0,.35)}
+#detail .bar{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;display:flex;gap:6px;align-items:center;padding:8px 12px;z-index:2}
+#detail .bar b{flex:1;font-size:13px}
+#detail .bar button{border:1px solid #cdd3e0;background:#f4f6fb;border-radius:6px;padding:6px 10px;cursor:pointer;font-size:12px}
+#detail .bar button.p{background:#0f6e56;border-color:#0f6e56;color:#fff;font-weight:600}
+#detailBody{padding:18px 18px 30px;background:#f3f4f7}
+#detailBody h2{text-align:center;font-size:21px;margin:4px 0 12px}
+#detailBody .meta{font-size:12.5px;color:#333;margin-bottom:10px;line-height:1.7}
+#detailBody .mapimg{width:100%;border:1px solid #ccc;background:#fff;display:block}
+#detailBody .tbls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+#detailBody .tb{background:#fff;border:1px solid #ddd}
+#detailBody .tb h4{text-align:center;font-size:13px;padding:9px 4px;border-bottom:1px solid #ddd}
+#detailBody .tb.main h4{background:#e8e8e8}
+#detailBody table{width:100%;border-collapse:collapse;font-size:12px}
+#detailBody th,#detailBody td{padding:6px 7px;border-bottom:1px solid #eee}
+#detailBody th{background:#fafafa;font-weight:500;color:#555}
+#detailBody td:nth-child(2),#detailBody td:nth-child(3){text-align:right}
+#detailBody .note{font-size:11px;color:#666;margin-top:10px;line-height:1.6}
+#detailBody .plist{font-size:12px;margin-top:10px;background:#fff;border:1px solid #ddd;padding:8px 10px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1f2937;color:#fff;padding:9px 16px;border-radius:8px;font-size:12.5px;display:none;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.4)}
+#busy{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:rgba(15,23,42,.92);color:#fff;border-radius:99px;padding:6px 14px;font-size:12px;display:none;z-index:15}
+@media(max-width:760px){#side{width:100%;height:46%;bottom:auto}#map{left:0;top:46%}#detailBody .tbls{grid-template-columns:1fr}}
+@media print{#side,#map,#detail .bar,#toast{display:none!important}#detail{position:static;width:100%;box-shadow:none;display:block!important}body{overflow:visible}}
+</style>
+</head>
+<body>
+<div id="side">
+  <h1>🌳 환경성평가 지도<span class="tag">테스트</span></h1>
+  <div class="hint" style="margin-top:2px">필지를 클릭하면 지번·지적면적·등급별 면적이 바로 나옵니다.</div>
+
+  <div class="sec">
+    <h2>🔍 지번 검색</h2>
+    <div class="row">
+      <input type="text" id="q" placeholder="예: 화성시 장안면 독정리 산128-2" onkeydown="if(event.key==='Enter')mSearch()">
+      <button class="btn" onclick="mSearch()">검색</button>
+    </div>
+    <div id="results"></div>
+  </div>
+
+  <div class="sec">
+    <h2>🗂 레이어</h2>
+    <div class="lyr">
+      <div class="nm">배경지도
+        <select id="baseSel" onchange="mBase(this.value)"><option value="sat">위성</option><option value="road">일반</option><option value="off">끔</option></select>
+      </div>
+    </div>
+    <div id="lyrRows"></div>
+    <div class="legend"><span><i style="background:var(--g1)"></i>1등급</span><span><i style="background:var(--g2)"></i>2등급</span><span><i style="background:var(--g3)"></i>3등급</span><span><i style="background:var(--g4)"></i>4등급</span><span><i style="background:var(--g5)"></i>5등급</span></div>
+    <div class="hint" id="cadHint">지적도는 확대하면 나옵니다.</div>
+  </div>
+
+  <div class="sec">
+    <h2>📍 필지 선택</h2>
+    <div class="row">
+      <button class="btn on" id="mSingle" onclick="mMode(false)" style="flex:1">한 필지</button>
+      <button class="btn" id="mMulti" onclick="mMode(true)" style="flex:1">여러 필지</button>
+    </div>
+    <div id="selList" style="margin-top:8px"></div>
+    <div class="row" id="multiBtns" style="margin-top:8px;display:none">
+      <button class="btn pri" id="btnDone" onclick="mAnalyze()" style="flex:1" disabled>✓ 선택 완료 (허가지선)</button>
+      <button class="btn" onclick="mClear()">지우기</button>
+    </div>
+    <div class="hint" id="selHint">지도에서 필지를 클릭하세요.</div>
+  </div>
+</div>
+<div id="map"></div>
+<div id="busy"></div>
+<div id="pop" class="pop" style="display:none"></div>
+<div id="detail">
+  <div class="bar">
+    <b>국토환경성평가 등급 분석 결과</b>
+    <button class="p" onclick="mNeinsOriginal()">NEINS 원본 결과 열기</button>
+    <button onclick="mDetailPng()">⬇ PNG</button>
+    <button onclick="mExcel()">⬇ 엑셀</button>
+    <button onclick="window.print()">🖨 인쇄</button>
+    <button onclick="document.getElementById('detail').style.display='none'">✕</button>
+  </div>
+  <div id="detailBody"></div>
+</div>
+<div id="toast"></div>
+<!-- NEINS 분석 기록용 SDK (등급 지도는 우리 서버 /api/ecvam-wms로 받음 — 픽셀을 읽고 PNG에 찍으려면 CORS가 필요) -->
+<script src="https://code.jquery.com/jquery-3.2.1.min.js"></script>
+<script src="/api/ecvam/sdk.js"></script>
+<script>
+/* ══════════════════════════════════════════════════════════════
+   환경성평가 지도 [테스트] — 2026-12-17 사용자 구상 1~7 (기반문서 §16 메모)
+   1 지도창 · 2 배경 켜고 끄기 · 3 지적선 · 4 환경등급 지도(진하기·순서·켜고 끄기)
+   5 필지 클릭 → 팝업(지번 · 지적면적 · 등급별 면적)
+   6 경사도 분석 → popup_slope 로 허가지선 넘김 (?from=env + localStorage)
+   7 여러 필지 → 「선택 완료」 → 합쳐서 한 허가지선 → 등급 면적
+   + NEINS 원본 결과 화면 바로 열기 (원본 지도와 같은 폼 POST: coordinate=3857 WKT)
+   ══════════════════════════════════════════════════════════════ */
+var API = /^https?:$/.test(location.protocol) ? '' : 'https://gdsp.kr';
+proj4.defs('EPSG:5186', '+proj=tmerc +lat_0=38 +lon_0=127 +k=1 +x_0=200000 +y_0=600000 +ellps=GRS80 +units=m +no_defs');
+var GRADES = ['1등급', '2등급', '3등급', '4등급', '5등급'];
+var GCOL = { '1등급':'#336600', '2등급':'#99cc00', '3등급':'#cccc00', '4등급':'#cc9900', '5등급':'#cc0000', '평가외':'#bbb', '등급외':'#bbb' };
+var NEINS_LAYERS = [ ['LY000006', '국토환경성평가지도', 'nem_ecvam'], ['LY000007', '법제적 평가결과', 'nem_ecvam_law'], ['LY000008', '환경·생태적 평가결과', 'nem_ecvam_eco'] ];
+var M = { multi:false, sel:[], result:null };
+
+function toast(t, ms){ var el = document.getElementById('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(function(){ el.style.display = 'none'; }, ms || 2600); }
+function busy(t){ var el = document.getElementById('busy'); el.textContent = t || ''; el.style.display = t ? 'block' : 'none'; }
+function fmt(v){ return Math.round(v).toLocaleString('ko-KR'); }
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
+
+/* ══════════ 1·2. 지도 · 배경 ══════════ */
+function xyz(type, ext){ return new ol.source.XYZ({ url:API + '/api/vw-tile/' + type + '/{z}/{x}/{y}.' + ext, maxZoom:19, crossOrigin:'anonymous' }); }
+var baseSat = new ol.layer.Tile({ source:xyz('Satellite', 'jpeg'), zIndex:0 });
+var baseRoad = new ol.layer.Tile({ source:xyz('Base', 'png'), zIndex:0, visible:false });
+
+/* 4. 환경등급 지도 — 우리 서버 프록시 (같은 출처라 PNG 저장 때 지도가 찍힘) */
+var gradeLayer = new ol.layer.Tile({
+  source:new ol.source.TileWMS({ url:API + '/api/ecvam-wms', params:{ 'LAYERS':'nem_ecvam', 'VERSION':'1.1.0' }, crossOrigin:'anonymous' }),
+  opacity:0.5, zIndex:10     /* 진하면 지적·위성이 안 보여서 기본 50% (사용자 요청 16) — 레이어 창에서 조절 */
+});
+/* 3. 지적선 — /api/cad-box (화면 범위 필지, pnu·addr 포함) */
+var cadSrc = new ol.source.Vector();
+var cadLayer = new ol.layer.Vector({
+  source:cadSrc, opacity:0.8, zIndex:20,
+  style:function(f, res){
+    var st = [ new ol.style.Style({ stroke:new ol.style.Stroke({ color:'#ff2d2d', width:1.4 }), fill:new ol.style.Fill({ color:'rgba(255,45,45,0.01)' }) }) ];
+    if(res < 0.7 && f.get('jibun')) st.push(new ol.style.Style({ text:new ol.style.Text({
+      text:f.get('jibun'), font:'bold 12px "Malgun Gothic",sans-serif', fill:new ol.style.Fill({ color:'#fff' }), stroke:new ol.style.Stroke({ color:'#000', width:3 }), overflow:true }) }));
+    return st;
+  }
+});
+/* 선택 필지(빨강) · 합친 허가지선(파랑) */
+var selSrc = new ol.source.Vector();
+var selLayer = new ol.layer.Vector({ source:selSrc, zIndex:50, style:function(f){
+  return f.get('permit')
+    ? new ol.style.Style({ stroke:new ol.style.Stroke({ color:'#1d4ed8', width:3.5 }) })
+    : new ol.style.Style({ stroke:new ol.style.Stroke({ color:'#ff1e1e', width:3 }), fill:new ol.style.Fill({ color:'rgba(255,60,60,0.18)' }) });
+} });
+
+var map = new ol.Map({
+  target:'map', layers:[baseSat, baseRoad, gradeLayer, cadLayer, selLayer],
+  view:new ol.View({ center:ol.proj.fromLonLat([126.95, 37.2]), zoom:13, maxZoom:20 }),
+  controls:ol.control.defaults.defaults({ attribution:false }).extend([ new ol.control.ScaleLine() ])
+});
+var popOv = new ol.Overlay({ element:document.getElementById('pop'), positioning:'bottom-center', offset:[0, -12], autoPan:{ animation:{ duration:250 } } });
+map.addOverlay(popOv);
+
+function mBase(v){ baseSat.setVisible(v === 'sat'); baseRoad.setVisible(v === 'road'); }
+
+/* NEINS 분석 기록 — 등급 지도를 처음 켤 때 한 번 (SDK의 ecvamLayerCreate가 호출 기록을 남김) */
+function neinsLog(name){ try{ if(typeof ecvamLayerCreate === 'function') ecvamLayerCreate(name, 'false'); }catch(e){} }
+neinsLog('nem_ecvam');
+
+/* ══════════ 4. 레이어 창 — 순서 ▲▼ · 진하기 % · 켜고 끄기 (NEINS 레이어 선택 보기 창과 같은 구성) ══════════ */
+var LYR = [
+  { id:'cad', name:'지적도', layer:cadLayer, extra:'' },
+  { id:'grade', name:'국토환경성평가지도', layer:gradeLayer,
+    extra:'<select onchange="mGradeType(this.value)">' + NEINS_LAYERS.map(function(x){ return '<option value="' + x[2] + '">' + x[1] + '</option>'; }).join('') + '</select>' }
+];
+function renderLyr(){
+  /* 위에 있는 것 = zIndex 큰 것 */
+  var rows = LYR.slice().sort(function(a, b){ return b.layer.getZIndex() - a.layer.getZIndex(); });
+  document.getElementById('lyrRows').innerHTML = rows.map(function(L){
+    var pct = Math.round(L.layer.getOpacity() * 100);
+    return '<div class="lyr"><div class="nm"><span>' + L.name + '</span>' + L.extra + '</div><div class="ctl">'
+      + '<button class="ord" title="위로" onclick="mOrder(\'' + L.id + '\',1)">▲</button><button class="ord" title="아래로" onclick="mOrder(\'' + L.id + '\',-1)">▼</button>'
+      + '<div class="pct"><input type="number" min="0" max="100" step="10" value="' + pct + '" onchange="mOpacity(\'' + L.id + '\',this.value)"><span>%</span>'
+      + '<button onclick="mOpacity(\'' + L.id + '\',' + Math.min(100, pct + 10) + ')">▲</button><button onclick="mOpacity(\'' + L.id + '\',' + Math.max(0, pct - 10) + ')">▼</button></div>'
+      + '<div class="sw' + (L.layer.getVisible() ? ' on' : '') + '" onclick="mToggle(\'' + L.id + '\')"></div></div></div>';
+  }).join('');
+  var gsel = document.querySelector('#lyrRows select'); if(gsel) gsel.value = gradeLayer.getSource().getParams().LAYERS;
+}
+function L_(id){ return LYR.filter(function(x){ return x.id === id; })[0]; }
+function mOpacity(id, v){ v = Math.max(0, Math.min(100, +v || 0)); L_(id).layer.setOpacity(v / 100); renderLyr(); }
+function mToggle(id){ var l = L_(id).layer; l.setVisible(!l.getVisible()); renderLyr(); }
+function mOrder(id, dir){
+  var a = L_(id), b = LYR.filter(function(x){ return x !== a; })[0];
+  var up = a.layer.getZIndex() > b.layer.getZIndex();
+  if((dir > 0 && !up) || (dir < 0 && up)){ var z = a.layer.getZIndex(); a.layer.setZIndex(b.layer.getZIndex()); b.layer.setZIndex(z); }
+  renderLyr();
+}
+function mGradeType(name){
+  gradeLayer.getSource().updateParams({ 'LAYERS':name });
+  L_('grade').name = NEINS_LAYERS.filter(function(x){ return x[2] === name; })[0][1];
+  neinsLog(name); renderLyr();
+}
+renderLyr();
+
+/* ══════════ 3. 지적선 불러오기 ══════════ */
+var cadKey = '', cadTimer = null;
+map.on('moveend', function(){ clearTimeout(cadTimer); cadTimer = setTimeout(loadCad, 250); });
+function loadCad(){
+  var z = map.getView().getZoom();
+  var hint = document.getElementById('cadHint');
+  if(z < 16){ cadSrc.clear(); cadKey = ''; hint.textContent = '지적도는 더 확대하면 나옵니다 (지금 ' + z.toFixed(1) + ' → 16 이상).'; return; }
+  var ext = map.getView().calculateExtent(map.getSize());
+  var a = ol.proj.toLonLat([ext[0], ext[1]]), b = ol.proj.toLonLat([ext[2], ext[3]]);
+  var key = [a[0], a[1], b[0], b[1]].map(function(v){ return v.toFixed(4); }).join(',');
+  if(key === cadKey) return;
+  cadKey = key; hint.textContent = '지적도 불러오는 중…';
+  fetch(API + '/api/cad-box?minx=' + a[0] + '&miny=' + a[1] + '&maxx=' + b[0] + '&maxy=' + b[1] + '&size=1000')
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(key !== cadKey) return;
+      cadSrc.clear();
+      (d.features || []).forEach(function(f){
+        var g = f.geometry; if(!g) return;
+        var polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : null;
+        if(!polys) return;
+        var geom = new ol.geom.MultiPolygon(polys.map(function(pl){ return pl.map(function(rg){ return rg.map(function(c){ return ol.proj.fromLonLat(c); }); }); }));
+        var p = f.properties || {};
+        cadSrc.addFeature(new ol.Feature({ geometry:geom, jibun:p.jibun || '', pnu:p.pnu || '', addr:p.addr || '' }));
+      });
+      hint.textContent = '지적 ' + (d.features || []).length + '필지 표시 중 — 클릭하면 선택';
+    })
+    .catch(function(){ hint.textContent = '지적도를 못 불러왔어요'; });
+}
+
+/* ══════════ 검색 ══════════ */
+function mSearch(){
+  var q = document.getElementById('q').value.trim(); if(!q) return;
+  var box = document.getElementById('results'); box.innerHTML = '<div style="color:var(--dim)">검색 중…</div>';
+  fetch(API + '/api/vw-search?query=' + encodeURIComponent(q)).then(function(r){ return r.json(); }).then(function(s){
+    var items = (s && s.items) || [];
+    if(!items.length){ box.innerHTML = '<div style="color:var(--err)">결과 없음</div>'; return; }
+    box.innerHTML = '';
+    items.slice(0, 8).forEach(function(it){
+      var el = document.createElement('div'); el.textContent = it.parcel;
+      el.onclick = function(){ mGoto(it); box.innerHTML = ''; };
+      box.appendChild(el);
+    });
+    if(items.length === 1){ mGoto(items[0]); box.innerHTML = ''; }
+  }).catch(function(){ box.innerHTML = '<div style="color:var(--err)">검색 실패</div>'; });
+}
+function mGoto(it){
+  var c = [parseFloat(it.point.x), parseFloat(it.point.y)];     /* vw-search 좌표 = EPSG:3857 */
+  /* 이동 → 지적이 오면 그 지점 필지를 자동 선택.
+     animate 는 탭이 가려져 있으면(rAF 멈춤) 끝나지 않아 지적을 못 부른다 → 바로 옮기고 바로 부름 */
+  M._pickAt = { c:c, pnu:it.pnu };
+  map.getView().setCenter(c); map.getView().setZoom(18);
+  clearTimeout(cadTimer); loadCad();
+}
+cadSrc.on('addfeature', function(){
+  if(!M._pickAt) return;
+  clearTimeout(M._pickT);
+  M._pickT = setTimeout(function(){
+    var pk = M._pickAt; if(!pk) return; M._pickAt = null;
+    var f = cadSrc.getFeatures().filter(function(x){ return pk.pnu && x.get('pnu') === pk.pnu; })[0]
+         || cadSrc.getFeaturesAtCoordinate(pk.c)[0];
+    if(f) mPick(f);
+  }, 150);
+});
+
+/* ══════════ 5·7. 필지 선택 ══════════ */
+function mMode(multi){
+  M.multi = multi;
+  document.getElementById('mSingle').classList.toggle('on', !multi);
+  document.getElementById('mMulti').classList.toggle('on', multi);
+  document.getElementById('multiBtns').style.display = multi ? 'flex' : 'none';
+  document.getElementById('selHint').textContent = multi ? '필지를 하나씩 클릭해 담고(다시 클릭하면 빠짐) 「선택 완료」를 누르세요.' : '지도에서 필지를 클릭하세요.';
+  mClear();
+}
+function mClear(){ M.sel = []; selSrc.clear(); popOv.setPosition(undefined); document.getElementById('pop').style.display = 'none'; renderSel(); }
+function parcelOf(f){ return { key:f.get('pnu') || f.get('jibun') + '@' + f.getGeometry().getExtent().join(','), pnu:f.get('pnu'), jibun:f.get('jibun'), addr:f.get('addr'), coords:f.getGeometry().getCoordinates() }; }
+map.on('singleclick', function(e){
+  var f = map.forEachFeatureAtPixel(e.pixel, function(x, l){ return l === cadLayer ? x : null; }, { hitTolerance:2 });
+  if(!f){ if(map.getView().getZoom() < 16) toast('더 확대하면 지적이 나와요 — 확대한 뒤 필지를 클릭하세요'); return; }
+  mPick(f);
+});
+function mPick(f){
+  var p = parcelOf(f);
+  if(!M.multi){ M.sel = [p]; renderSel(); mAnalyze(); return; }
+  var i = M.sel.map(function(x){ return x.key; }).indexOf(p.key);
+  if(i >= 0) M.sel.splice(i, 1); else M.sel.push(p);
+  renderSel();
+}
+function renderSel(){
+  selSrc.clear();
+  M.sel.forEach(function(p){ selSrc.addFeature(new ol.Feature({ geometry:new ol.geom.MultiPolygon(p.coords) })); });
+  var el = document.getElementById('selList');
+  el.innerHTML = M.sel.map(function(p, i){
+    return '<div><span><b>' + esc(p.jibun) + '</b></span><span>' + fmt(areaOf(p.coords)) + '㎡' + (M.multi ? '<a onclick="mUnsel(' + i + ')">✕</a>' : '') + '</span></div>';
+  }).join('') + (M.sel.length > 1 ? '<div><span>합계 ' + M.sel.length + '필지</span><span><b>' + fmt(M.sel.reduce(function(t, p){ return t + areaOf(p.coords); }, 0)) + '㎡</b></span></div>' : '');
+  var bd = document.getElementById('btnDone'); if(bd) bd.disabled = !M.sel.length;
+}
+function mUnsel(i){ M.sel.splice(i, 1); renderSel(); }
+
+/* ── 면적(실제 ㎡): 3857 좌표를 5186으로 옮겨서 잰다 ── */
+function ringArea(r){ var s = 0; for(var i = 0; i < r.length; i++){ var a = r[i], b = r[(i + 1) % r.length]; s += a[0] * b[1] - b[0] * a[1]; } return Math.abs(s / 2); }
+function to5186(r){ return r.map(function(c){ return proj4('EPSG:3857', 'EPSG:5186', c); }); }
+function areaOf(mp){ var s = 0; mp.forEach(function(poly){ poly.forEach(function(rg, k){ var a = ringArea(to5186(rg)); s += k ? -a : a; }); }); return s; }
+
+/* ══════════ 분석: 합치기 → NEINS(3종) · 토지대장 ══════════ */
+function wktOf(mp){
+  return mp.map(function(poly){
+    return 'POLYGON (' + poly.map(function(rg){
+      var r = rg.slice(); var f = r[0], l = r[r.length - 1]; if(f[0] !== l[0] || f[1] !== l[1]) r.push(f);
+      return '(' + r.map(function(c){ return c[0].toFixed(3) + ' ' + c[1].toFixed(3); }).join(', ') + ')';
+    }).join(', ') + ')';
+  }).join('|');
+}
+function addrOf(sel){
+  var a = sel[0].addr || sel[0].jibun;
+  return sel.length > 1 ? a + ' 외 ' + (sel.length - 1) + '필지' : a;
+}
+async function mAnalyze(){
+  if(!M.sel.length) return;
+  var sel = M.sel.slice();
+  /* 7. 여러 필지 → 하나로 합침 (허가지선) */
+  var merged = sel.length > 1 ? polygonClipping.union.apply(null, sel.map(function(p){ return p.coords; })) : sel[0].coords;
+  if(sel.length > 1){
+    selSrc.addFeature(new ol.Feature({ geometry:new ol.geom.MultiPolygon(merged), permit:true }));
+  }
+  var addr = addrOf(sel);
+  busy('NEINS 등급 분석 중… (' + sel.length + '필지)');
+  try{
+    var neinsP = fetch(API + '/api/neins-analyze-direct', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body:JSON.stringify({ polygon:wktOf(merged), address:addr }) }).then(function(r){ return r.json(); });
+    var landP = Promise.all(sel.map(function(p){
+      if(!p.pnu) return Promise.resolve(null);
+      return fetch(API + '/api/landinfo?pnu=' + p.pnu).then(function(r){ return r.json(); }).then(function(d){
+        var f = d && d.landCharacteristicss && d.landCharacteristicss.field; f = Array.isArray(f) ? f[0] : f;
+        return f ? { area:parseFloat(f.lndpclAr) || 0, jimok:f.lndcgrCodeNm || '', use:f.prposArea1Nm || '' } : null;
+      }).catch(function(){ return null; });
+    }));
+    var res = await Promise.all([neinsP, landP]);
+    var j = res[0], lands = res[1];
+    if(!j || !j.ok) throw new Error('NEINS 분석 실패' + (j && j.error ? ': ' + j.error : ''));
+    var list = (j.data && j.data.info && j.data.info.resultList) || [];
+    var layers = NEINS_LAYERS.map(function(L){
+      var it = list.filter(function(x){ return x.layerId === L[0]; })[0];
+      var rows = (it && it.resultList) || [];
+      var total = rows.reduce(function(t, x){ return t + (parseFloat(x.valueM2) || 0); }, 0);
+      return { id:L[0], name:L[1], rows:rows.map(function(x){ return { grade:x.grade, m2:parseFloat(x.valueM2) || 0, per:parseFloat(x.valuePer) || 0 }; }), total:total };
+    });
+    sel.forEach(function(p, i){ p.land = lands[i]; });
+    M.result = { sel:sel, merged:merged, addr:addr, layers:layers, drawArea:areaOf(merged),
+                 daejang:lands.every(function(x){ return x && x.area > 0; }) ? lands.reduce(function(t, x){ return t + x.area; }, 0) : null,
+                 time:new Date() };
+    showPop();
+  }catch(e){ console.error(e); toast(e.message, 4000); }
+  busy('');
+}
+
+/* ══════════ 5. 지도 팝업 ══════════ */
+function gradeRows(L, withPer){
+  return GRADES.concat(['평가외']).map(function(g){
+    var r = L.rows.filter(function(x){ return x.grade === g; })[0] || { m2:0, per:0 };
+    if(!withPer && !(r.m2 > 0)) return '';
+    return '<tr><td><span class="dot" style="background:' + (GCOL[g] || '#bbb') + '"></span>' + g + '</td><td>' + (r.m2 > 0 ? fmt(r.m2) : '-') + '</td><td>' + (r.m2 > 0 ? r.per.toFixed(1) : '-') + '</td></tr>';
+  }).join('');
+}
+function showPop(){
+  var R = M.result, eco = R.layers[0], p0 = R.sel[0];
+  var title = R.sel.length > 1 ? R.sel.map(function(p){ return p.jibun; }).join(', ') : (p0.addr || p0.jibun);
+  var land = R.sel.length === 1 && p0.land ? p0.land : null;
+  var h = '<span class="x" onclick="mClosePop()">✕</span>'
+    + '<h3>' + esc(title) + '</h3>'
+    + '<div class="sub">' + (R.sel.length > 1 ? R.sel.length + '필지 합침 (허가지선) · ' : '') + (land ? esc(land.jimok) + ' · ' + esc(land.use) + ' · ' : '')
+    + '지적면적 <b>' + (R.daejang ? fmt(R.daejang) + '㎡' : '–') + '</b>' + (R.daejang ? '' : ' (도면 ' + fmt(R.drawArea) + '㎡)') + '</div>'
+    + '<table>' + gradeRows(eco, false) + '<tr><td><b>합계</b></td><td><b>' + fmt(eco.total) + '</b></td><td>㎡</td></tr></table>'
+    + '<div style="font-size:10.5px;color:#888;margin-top:4px">국토환경성평가지도 기준 · 등급 면적은 NEINS 분석값</div>'
+    + '<div class="btns"><button class="p" onclick="mDetail()">상세 · 출력</button><button onclick="mNeinsOriginal()">NEINS 원본</button><button onclick="mSlope()">⛰ 경사도 분석</button></div>';
+  var el = document.getElementById('pop'); el.innerHTML = h; el.style.display = 'block';
+  var ex = new ol.geom.MultiPolygon(R.merged).getExtent();
+  popOv.setPosition([(ex[0] + ex[2]) / 2, ex[3]]);
+}
+function mClosePop(){ popOv.setPosition(undefined); document.getElementById('pop').style.display = 'none'; }
+
+/* ══════════ 상세 결과 (NEINS 결과 화면과 같은 구성) ══════════ */
+function mapSnapshot(){
+  /* 지도 캔버스 합성 — 타일·지적이 모두 같은 출처(우리 서버)라 그대로 그릴 수 있음 */
+  var size = map.getSize(), out = document.createElement('canvas');
+  out.width = size[0]; out.height = size[1];
+  var ctx = out.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
+  document.querySelectorAll('#map .ol-layer canvas, #map canvas.ol-layer').forEach(function(cv){
+    if(!cv.width) return;
+    var op = cv.parentNode.style.opacity || cv.style.opacity;
+    ctx.globalAlpha = op === '' ? 1 : +op;
+    var tr = cv.style.transform, m = tr && tr.match(/^matrix\(([^\(]*)\)$/);
+    if(m) ctx.setTransform.apply(ctx, m[1].split(',').map(Number)); else ctx.setTransform(1, 0, 0, 1, 0, 0);
+    try{ ctx.drawImage(cv, 0, 0); }catch(e){}
+  });
+  ctx.globalAlpha = 1; ctx.setTransform(1, 0, 0, 1, 0, 0);
+  try{ return out.toDataURL('image/png'); }catch(e){ return null; }
+}
+function mDetail(){
+  var R = M.result; if(!R) return;
+  mClosePop();
+  /* 선택 영역에 맞춰 지도를 잠깐 맞춘 뒤 찍는다 */
+  map.getView().fit(new ol.geom.MultiPolygon(R.merged).getExtent(), { padding:[60, 60, 60, 60], maxZoom:19, duration:0 });
+  map.once('rendercomplete', function(){
+    var img = mapSnapshot();
+    var t = R.time, pad = function(n){ return String(n).padStart(2, '0'); };
+    var h = '<h2>국토환경성평가 등급 분석 결과</h2>'
+      + '<div class="meta"><b>' + esc(R.sel.length > 1 ? addrOf(R.sel) : (R.sel[0].addr || R.sel[0].jibun)) + '</b><br>'
+      + (R.sel.length > 1 ? R.sel.length + '필지 합침(허가지선) · ' : '') + '지적면적 ' + (R.daejang ? fmt(R.daejang) + '㎡ (토지대장)' : '–') + ' · 도면면적 ' + fmt(R.drawArea) + '㎡'
+      + ' · 분석 ' + t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes()) + '</div>'
+      + (img ? '<img class="mapimg" src="' + img + '">' : '')
+      + '<div class="tbls">' + R.layers.map(function(L, i){
+          return '<div class="tb' + (i ? '' : ' main') + '"><h4>' + L.name + '</h4><table><tr><th>등급</th><th>면적(㎡)</th><th>비율(%)</th></tr>' + gradeRows(L, true) + '</table></div>';
+        }).join('') + '</div>'
+      + (R.sel.length > 1 ? '<div class="plist"><b>필지 목록</b><br>' + R.sel.map(function(p){ return esc(p.addr || p.jibun) + (p.land ? ' — ' + esc(p.land.jimok) + ' ' + fmt(p.land.area) + '㎡' : ''); }).join('<br>') + '</div>' : '')
+      + '<div class="note">※ 등급 면적: NEINS(국토환경성평가지도) 지적분석 결과. 예외사항: 기개발지 5등급, 도시지역 내 보전용도 공원 해당등급 유지(4등급), 행정구역도 내에 등급이 없는 지역 3등급 적용.<br>'
+      + '본 정보는 참고용이며 법적 효력이 없습니다. 공식 출력은 「NEINS 원본 결과 열기」.</div>';
+    document.getElementById('detailBody').innerHTML = h;
+    document.getElementById('detail').style.display = 'block';
+  });
+  map.render();
+}
+function fileBase(){ return '환경성평가_' + (M.result.sel[0].addr || M.result.sel[0].jibun).replace(/\s+/g, '_') + (M.result.sel.length > 1 ? '_외' + (M.result.sel.length - 1) + '필지' : ''); }
+function mDetailPng(){
+  html2canvas(document.getElementById('detailBody'), { backgroundColor:'#f3f4f7', scale:2 }).then(function(cv){
+    cv.toBlob(function(b){ var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = fileBase() + '.png'; a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000); });
+  });
+}
+function mExcel(){
+  var R = M.result; if(!R) return;
+  var wb = XLSX.utils.book_new();
+  var sum = [['국토환경성평가 등급 분석 결과'], [], ['위치', R.sel.length > 1 ? addrOf(R.sel) : (R.sel[0].addr || R.sel[0].jibun)], ['지적면적(㎡)', R.daejang || ''], ['도면면적(㎡)', Math.round(R.drawArea * 100) / 100], [], ['필지', '지목', '대장면적(㎡)']];
+  R.sel.forEach(function(p){ sum.push([p.addr || p.jibun, p.land ? p.land.jimok : '', p.land ? p.land.area : '']); });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), '요약');
+  R.layers.forEach(function(L){
+    var rows = [['등급', '면적(㎡)', '비율(%)']];
+    GRADES.concat(['평가외']).forEach(function(g){ var r = L.rows.filter(function(x){ return x.grade === g; })[0]; rows.push([g, r ? r.m2 : 0, r ? r.per : 0]); });
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), L.name.slice(0, 30).replace(/[\\\/\?\*\[\]:]/g, ''));
+  });
+  XLSX.writeFile(wb, fileBase() + '.xlsx');
+}
+
+/* ══════════ NEINS 원본 결과 바로 열기 ══════════
+   원본 지도(webgis.neins.go.kr map.do)의 getAnalysisCadastralPopup 과 같은 폼을 보낸다.
+   coordinate = EPSG:3857 WKT (합친 허가지선도 그대로 됨) → 공식 화면에서 JPG·XLS·SHP·인쇄 */
+function mNeinsOriginal(){
+  var R = M.result; if(!R) return;
+  var name = 'neins_' + Date.now();
+  window.open('', name, 'width=797,height=900,resizable=yes,scrollbars=yes');
+  var f = document.createElement('form');
+  f.method = 'post'; f.action = 'https://webgis.neins.go.kr/popup/analysisCadastralPopup.do'; f.target = name; f.acceptCharset = 'UTF-8';
+  var vals = { coordinate:wktOf(R.merged), featureType:'Polygon', epsgCd:'EPSG:3857', scaleValue:'5000', layerAnalysisGroupCd:'AG003',
+               analysisType:'cadastral', ghDivision:'gPolygon', address:R.sel.length > 1 ? addrOf(R.sel) : (R.sel[0].addr || R.sel[0].jibun) };
+  Object.keys(vals).forEach(function(k){ var i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = vals[k]; f.appendChild(i); });
+  document.body.appendChild(f); f.submit(); f.remove();
+}
+
+/* ══════════ 6. 경사도 분석 → popup_slope 로 허가지선 넘기기 ══════════
+   필지마다 바깥 고리(가장 큰 조각)를 5186 {x,y} 로. popup_slope 가 합쳐서 허가지선 확정 → 지형도 탭 */
+function mSlope(){
+  var R = M.result; if(!R) return;
+  var parcels = R.sel.map(function(p){
+    var big = p.coords[0], ba = 0;
+    p.coords.forEach(function(poly){ var a = ringArea(to5186(poly[0])); if(a > ba){ ba = a; big = poly; } });
+    var ring = to5186(big[0]); var f = ring[0], l = ring[ring.length - 1]; if(f[0] === l[0] && f[1] === l[1]) ring.pop();
+    return { jibun:p.jibun, pnu:p.pnu || null, ring:ring.map(function(c){ return { x:c[0], y:c[1] }; }) };
+  });
+  try{ localStorage.setItem('gdsp_env_to_slope', JSON.stringify({ t:Date.now(), addr:R.sel[0].addr || '', parcels:parcels })); }
+  catch(e){ toast('브라우저 저장소를 쓸 수 없어요'); return; }
+  window.open('popup_slope.html?from=env', 'gdsp_slope_env', 'width=1400,height=900,resizable=yes,scrollbars=yes');
+}
+</script>
+</body>
+</html>

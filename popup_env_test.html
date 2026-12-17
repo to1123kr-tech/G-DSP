@@ -7,6 +7,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ol@7.5.2/ol.css">
+<script src="https://cdn.jsdelivr.net/npm/ol@7.5.2/dist/ol.js"></script>
 <style>
 :root{
   --bg:#0d1018;--panel:#13182a;--panel2:#1a2034;--line:rgba(255,255,255,.08);
@@ -37,6 +39,16 @@ input[type=file]{color:var(--dim);font-size:12px}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:12px}
 .mc{background:var(--panel2);border-radius:8px;padding:11px 13px}
 .mc small{color:var(--dim);font-size:11.5px}.mc b{display:block;font-size:22px;margin-top:2px}
+/* 중첩지 = 이 화면의 핵심 숫자 → 맨 위 · 크게 */
+.mc.hero{grid-column:1/-1;background:#3a0f1a;border:2px solid #ff6b8a;padding:14px 18px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.mc.hero small{color:#ffb3c0;font-size:14px;font-weight:600}
+.mc.hero b{font-size:44px;color:#ff8aa0;line-height:1.1;margin:0}
+.mc.hero em{font-style:normal;color:#ffb3c0;font-size:14px}
+.mc.hero .pct{font-size:22px;font-weight:800;color:#ff8aa0}
+td.ov,th.ov{color:#ff8aa0;font-weight:700}
+#placeBox{margin-top:10px;background:#11263a;border:1px solid #2b6cb0;border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.7}
+#placeBox .q{font-size:14px;font-weight:700;color:#fff}
+#placeBox .btns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;font-size:12.5px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
 th{color:var(--dim);font-weight:500}
@@ -51,7 +63,8 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
 #dropHint{display:none;border:2px dashed var(--pri);border-radius:8px;padding:14px;text-align:center;color:var(--pri);font-weight:600;margin-top:8px}
 body.dropping #dropHint{display:block}
 @media print{.top,.noprint{display:none!important}body{background:#fff;color:#000}.card{border:1px solid #999;background:#fff}
-  th,td{border-bottom:1px solid #ccc;color:#000}.mc{background:#f3f3f3}.mc b{color:#000}}
+  th,td{border-bottom:1px solid #ccc;color:#000}.mc{background:#f3f3f3}.mc b{color:#000}
+  .mc.hero{background:#fff;border:3px solid #d00000}.mc.hero b,.mc.hero small,.mc.hero em,td.ov,th.ov{color:#d00000}}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
 </style>
 </head>
@@ -69,9 +82,20 @@ body.dropping #dropHint{display:block}
       <label>경사도 파일</label>
       <input type="file" id="envFile" accept=".dxf,.dwg" onchange="envOnFile(this)">
     </div>
-    <div class="hint">외주에게 받은 AutoSlope 원본(평균경사분석도). <b>DXF</b>로 올려주세요 (<b>이 창에 끌어다 놓아도 됩니다</b>) — DWG는 AutoCAD에서 "다른 이름으로 저장 → DXF(2000 이상)".</div>
-    <div id="dropHint">여기에 놓으세요 — 경사도 DXF</div>
+    <div class="hint">외주에게 받은 AutoSlope 원본(평균경사분석도). <b>DXF · DWG 둘 다</b> 됩니다 — <b>이 창에 끌어다 놓아도 됩니다</b>. DWG는 서버에서 DXF로 자동 변환합니다.</div>
+    <div id="dropHint">여기에 놓으세요 — 경사도 DXF · DWG</div>
     <div class="msg" id="fileMsg"></div>
+    <!-- 도면 위치 확인: 좌표로 찾은 주소를 보여주고 "여기가 맞나요?" -->
+    <div id="placeBox" style="display:none"></div>
+    <div id="placeMapWrap" style="display:none;margin-top:10px">
+      <div id="placeMap" style="height:340px;border-radius:8px;overflow:hidden;background:#0b0e16"></div>
+      <div class="row" style="margin-top:6px;gap:12px;font-size:12px;color:var(--dim)">
+        <label style="min-width:0"><input type="checkbox" id="pmGrade" checked onchange="pmToggle()"> 환경등급 지도</label>
+        <span>진하기 <input type="range" id="pmOpacity" min="0" max="100" step="5" value="50" oninput="pmToggle()" style="vertical-align:middle;width:110px"> <b id="pmOpacityTx">50%</b></span>
+        <label style="min-width:0"><input type="checkbox" id="pmCad" checked onchange="pmToggle()"> 지적선</label>
+        <span style="margin-left:auto"><span style="color:#3b82f6">━</span> 허가지선(부지경계)</span>
+      </div>
+    </div>
     <div class="row" style="margin-top:10px">
       <label>지번</label>
       <input type="text" id="envAddr" placeholder="화성시 안녕동 112-104">
@@ -97,9 +121,10 @@ body.dropping #dropHint{display:block}
     <h2>③ 결과</h2>
     <div class="meta" id="resMeta"></div>
     <div class="cards">
+      <div class="mc hero"><small>중첩지 (2등급 × 경사 15° 이상)</small><b id="mc15">–</b><em id="mc15Sub"></em></div>
       <div class="mc"><small>2등급지</small><b id="mc2">–</b></div>
       <div class="mc"><small>3등급지 (해당없음)</small><b id="mcNot">–</b></div>
-      <div class="mc"><small>중첩지 (2등급 × 15° 이상)</small><b id="mc15">–</b></div>
+      <div class="mc"><small>부지 전체 (대장면적)</small><b id="mcAll">–</b></div>
     </div>
     <table id="resTable"></table>
     <div class="src" id="resSrc"></div>
@@ -179,6 +204,8 @@ function envStep(id, text, cls){
   el.textContent = mark + text;
 }
 function envFmt(v){ return Math.round(v).toLocaleString('ko-KR'); }
+/* 중첩지 비율 — 부지 대비 · 2등급지 대비 (사용자 요청: 몇 %인지 결과에 바로) */
+function envPct(a, b){ return b > 0 ? (a / b * 100).toFixed(1) + '%' : '–'; }
 
 /* ══════════ 1. DXF 읽기 ══════════ */
 function envOnFile(inp){ envOpenFile(inp.files && inp.files[0]); }
@@ -207,8 +234,15 @@ function envOpenFile(f){
   document.getElementById('envRun').disabled = true;
   if(!f) return;
   if(/\.dwg$/i.test(f.name)){
-    /* DWG 자동변환은 나중에 서버(LibreDWG)로 붙인다 — 지금은 안내만 */
-    msg.innerHTML = '<span class="warn">⚠ DWG는 아직 바로 못 읽어요.</span> AutoCAD에서 <b>다른 이름으로 저장 → DXF (2000 이상)</b>으로 저장해서 올려주세요.';
+    /* DWG → 서버(/api/dwg2dxf, LibreDWG)에서 DXF로 바꿔 받은 뒤 DXF와 똑같이 읽는다 (2026-12-17) */
+    msg.textContent = 'DWG → DXF 변환 중… (' + (f.size/1024/1024).toFixed(1) + 'MB, 서버)';
+    fetch(API + '/api/dwg2dxf', { method:'POST', headers:{ 'Content-Type':'application/octet-stream' }, body:f })
+      .then(function(r){
+        if(r.ok) return r.arrayBuffer();
+        return r.json().catch(function(){ return {}; }).then(function(j){ throw new Error(j.error || ('변환 실패 (' + r.status + ')')); });
+      })
+      .then(function(buf){ envLoadText(envDecode(buf), f.name + ' (DWG→DXF 변환)'); })
+      .catch(function(e){ msg.innerHTML = '<span class="err">⚠ ' + e.message + '</span>'; });
     return;
   }
   msg.textContent = '읽는 중… (' + (f.size/1024/1024).toFixed(1) + 'MB)';
@@ -246,10 +280,105 @@ function envLoadText(text, name){
     ENV.daejangTouched = false;
     dj.value =a.AREA ? parseFloat(a.AREA).toFixed(2) : d.siteArea ? d.siteArea.toFixed(2) : '';
     document.getElementById('envRun').disabled = !ok;
+    if(ok) envGuessPlace();
   }catch(e){
     console.error(e);
     msg.innerHTML = '<span class="err">DXF 해석 실패: ' + e.message + '</span>';
   }
+}
+
+/* ══════════ 도면 위치 확인 — 지도에 허가지선 + "여기가 맞나요?" (2026-12-17 사용자 요청) ══════════
+   외주 경사도는 대개 실제 좌표(중부원점)로 그려져 있다 → 부지 중심을 품은 필지 주소를 보여주고 확인받는다.
+   맞으면 그 주소를 지번 칸에, 아니면 직접 입력. (독정리 산128-2는 작업 중 도면이 옮겨져 2.2km 어긋났던 예외) */
+var PM = { map:null };
+function envEsc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]; }); }
+function pmInit(){
+  document.getElementById('placeMapWrap').style.display = 'block';
+  if(PM.map){ PM.map.updateSize(); return; }
+  PM.grade = new ol.layer.Tile({ source:new ol.source.TileWMS({ url:ENV_WMS, params:{ 'LAYERS':'nem_ecvam', 'VERSION':'1.1.0' }, crossOrigin:'anonymous' }), opacity:0.5 });
+  PM.cadSrc = new ol.source.Vector();
+  PM.cad = new ol.layer.Vector({ source:PM.cadSrc, style:function(f, res){
+    var st = [ new ol.style.Style({ stroke:new ol.style.Stroke({ color:'#ff3b3b', width:1.2 }) }) ];
+    if(res < 0.6 && f.get('jibun')) st.push(new ol.style.Style({ text:new ol.style.Text({ text:f.get('jibun'), font:'bold 11px "Malgun Gothic",sans-serif',
+      fill:new ol.style.Fill({ color:'#fff' }), stroke:new ol.style.Stroke({ color:'#000', width:3 }), overflow:true }) }));
+    return st;
+  } });
+  PM.siteSrc = new ol.source.Vector();
+  PM.map = new ol.Map({ target:'placeMap', controls:ol.control.defaults.defaults({ attribution:false }), view:new ol.View({ center:[0, 0], zoom:2, maxZoom:20 }),
+    layers:[ new ol.layer.Tile({ source:new ol.source.XYZ({ url:API + '/api/vw-tile/Satellite/{z}/{x}/{y}.jpeg', maxZoom:19, crossOrigin:'anonymous' }) }), PM.grade, PM.cad,
+             new ol.layer.Vector({ source:PM.siteSrc, style:new ol.style.Style({ stroke:new ol.style.Stroke({ color:'#3b82f6', width:3.5 }), fill:new ol.style.Fill({ color:'rgba(59,130,246,0.10)' }) }) }) ] });
+}
+function pmToggle(){
+  var v = +document.getElementById('pmOpacity').value;
+  document.getElementById('pmOpacityTx').textContent = v + '%';
+  if(!PM.map) return;
+  PM.grade.setOpacity(v / 100);
+  PM.grade.setVisible(document.getElementById('pmGrade').checked);
+  PM.cad.setVisible(document.getElementById('pmCad').checked);
+}
+/* 부지경계(도면 좌표 + 이동량) → 지도 · 주변 지적. 지적 GeoJSON 돌려줌 */
+function pmShowSite(dx, dy){
+  var d = ENV.dxf; if(!d || !d.site) return Promise.resolve(null);
+  pmInit();
+  var ring = d.site.map(function(p){ return proj4('EPSG:5186', 'EPSG:3857', [p[0] + dx, p[1] + dy]); });
+  PM.siteSrc.clear(); PM.siteSrc.addFeature(new ol.Feature(new ol.geom.Polygon([ring])));
+  var ext = ol.extent.boundingExtent(ring);
+  PM.map.updateSize();
+  PM.map.getView().fit(ext, { padding:[40, 40, 40, 40], maxZoom:19 });
+  var a = ol.proj.toLonLat([ext[0] - 120, ext[1] - 120]), b = ol.proj.toLonLat([ext[2] + 120, ext[3] + 120]);
+  return fetch(API + '/api/cad-box?minx=' + a[0] + '&miny=' + a[1] + '&maxx=' + b[0] + '&maxy=' + b[1] + '&size=1000')
+    .then(function(r){ return r.json(); })
+    .then(function(fc){
+      PM.cadSrc.clear();
+      (fc.features || []).forEach(function(f){
+        var g = f.geometry; if(!g) return;
+        var polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : null; if(!polys) return;
+        PM.cadSrc.addFeature(new ol.Feature({ geometry:new ol.geom.MultiPolygon(polys.map(function(pl){ return pl.map(function(rg){ return rg.map(function(c){ return ol.proj.fromLonLat(c); }); }); })),
+                                              jibun:(f.properties || {}).jibun || '' }));
+      });
+      return fc;
+    });
+}
+async function envGuessPlace(){
+  var d = ENV.dxf, box = document.getElementById('placeBox');
+  ENV.guess = null; box.style.display = 'block';
+  if(!d.real){
+    document.getElementById('placeMapWrap').style.display = 'none';
+    box.innerHTML = '📍 이 도면은 원점 근처로 옮겨진 좌표라 위치를 알 수 없어요 — <b>지번을 입력</b>하면 그 주변 지적과 부지 모양을 맞춰 찾습니다.';
+    return;
+  }
+  box.innerHTML = '📍 도면 좌표로 위치 찾는 중…';
+  try{
+    var fc = await pmShowSite(0, 0);
+    var cx = 0, cy = 0; d.site.forEach(function(p){ cx += p[0]; cy += p[1]; });
+    var c = [cx / d.site.length, cy / d.site.length], hit = null, V = [];
+    (fc && fc.features || []).forEach(function(f){
+      var g = f.geometry; if(!g) return;
+      var polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : [];
+      var mp = polys.map(function(pl){ return pl.map(function(rg){ return rg.map(function(p){ return proj4('EPSG:4326', 'EPSG:5186', p); }); }); });
+      mp.forEach(function(pl){ pl.forEach(function(rg){ V.push.apply(V, rg); }); });
+      if(!hit && mp.some(function(pl){ return envInPoly(c, pl); })) hit = f;
+    });
+    /* 부지 꼭짓점이 지적 꼭짓점과 30cm 안으로 맞는 개수 — 도면이 제자리인지 판단 */
+    var n = d.site.filter(function(p){ return V.some(function(q){ return Math.abs(q[0] - p[0]) < 0.3 && Math.abs(q[1] - p[1]) < 0.3; }); }).length;
+    if(!hit){ box.innerHTML = '📍 도면 좌표 위치에서 필지를 못 찾았어요 — <b>지번을 입력</b>하세요.'; return; }
+    var pr = hit.properties || {}, addr = pr.addr || pr.jibun;
+    ENV.guess = { addr:addr, match:n };
+    var good = n >= Math.min(3, d.site.length);
+    box.innerHTML = '<div class="q">📍 이 도면은 <span style="color:#7dd3fc">' + envEsc(addr) + '</span>' + (pr.addr ? '' : ' 부근') + ' 에 있어요. 여기가 맞나요?</div>'
+      + '<div class="hint">' + (good ? '✅ 부지 꼭짓점 ' + n + '/' + d.site.length + '개가 지적과 딱 맞습니다 (아래 지도 파란선).'
+                                     : '⚠ 부지 꼭짓점이 지적과 맞지 않아요 (' + n + '/' + d.site.length + ') — 작업 중 도면이 옮겨졌을 수 있어요. 아래 지도에서 확인하고, 다르면 「아니요」.') + '</div>'
+      + '<div class="btns"><button class="btn pri" onclick="envPlaceYes()">예, 맞아요</button><button class="btn" onclick="envPlaceNo()">아니요 — 주소 입력</button></div>';
+  }catch(e){ console.error(e); box.innerHTML = '📍 위치 확인 실패 — <b>지번을 입력</b>하세요.'; }
+}
+function envPlaceYes(){
+  var g = ENV.guess; if(!g) return;
+  document.getElementById('envAddr').value = g.addr;
+  document.getElementById('placeBox').innerHTML = '✅ <b>' + envEsc(g.addr) + '</b> — 지번 칸에 넣었어요. 「계산하기」를 누르세요.';
+}
+function envPlaceNo(){
+  var el = document.getElementById('envAddr'); el.value = ''; el.focus();
+  document.getElementById('placeBox').innerHTML = '✏️ <b>지번을 입력</b>하세요 — 입력한 주소 주변 지적과 부지 모양을 맞춰 위치를 찾습니다. (근처 아무 필지여도 됩니다)';
 }
 
 /* AutoSlope DXF 해석 — 필요한 것만: ATTRIB / 레이어 1 폴리라인 / S000~S040 해치 */
@@ -602,6 +731,8 @@ async function envRun(){
       envStep('geo', far + '위치 맞춤 — ' + geo.votes + '표 (2위 ' + geo.second + '표) · 이동 (' + envFmt(geo.dx) + ', ' + envFmt(geo.dy) + ')m'
         + (sure ? '' : ' ⚠ 확신 낮음 — 지번을 확인하세요'), sure ? 'ok' : 'err');
     }
+    /* 위치 맞춘 자리로 지도 갱신 (옮겨진 도면이면 여기서 제자리로 감) */
+    pmShowSite(geo.dx, geo.dy).catch(function(){});
 
     /* 대장면적 자동 — 부지가 지번 필지 하나 전체일 때만(연속지적 필지 면적과 0.5% 안 + 지번 일치) 토지대장 면적으로 바꾼다.
        여러 필지·필지 일부(14.89 등)는 건드리지 않음. 사용자가 칸을 직접 고쳤으면 알림만 */
@@ -672,16 +803,19 @@ function envRender(){
     + (R.sumAll - R.sum2 - R.sum3 > 1 ? '<br><span class="warn">2·3등급 외 ' + envFmt(R.sumAll - R.sum2 - R.sum3) + '㎡ (1·4·5등급·등급외) — 계산 근거에서 확인</span>' : '');
   document.getElementById('mc2').textContent = envFmt(R.sum2) + '㎡';
   document.getElementById('mc15').textContent = envFmt(R.sum15) + '㎡';
+  document.getElementById('mc15Sub').innerHTML = '부지 전체의 <span class="pct">' + envPct(R.sum15, R.sumAll) + '</span>'
+    + ' · 2등급지의 <span class="pct">' + envPct(R.sum15, R.sum2) + '</span>';
   document.getElementById('mcNot').textContent = envFmt(R.sum3) + '㎡';
+  document.getElementById('mcAll').textContent = envFmt(R.sumAll) + '㎡';
 
   /* 실무 판정: 3등급은 버리고, 2등급지 중 15° 이상 = 중첩지 (조경면적으로 쓰임) */
-  var h = '<tr><th>경사도</th><th>전체</th><th>2등급지</th><th>3등급지</th><th>중첩지 (2등급 × 15°↑)</th></tr>';
+  var h = '<tr><th>경사도</th><th>전체</th><th>2등급지</th><th>3등급지</th><th class="ov">중첩지 (2등급 × 15°↑)</th></tr>';
   R.classes.forEach(function(x){
     h += '<tr><td>' + x.cl.label + '</td><td>' + (x.all ? envFmt(x.all) : '–') + '</td><td>' + (x.r2 ? envFmt(x.r2) : '–') + '</td>'
        + '<td class="dim">' + (x.r3 ? envFmt(x.r3) : '–') + '</td>'
-       + '<td' + (x.r15 === null ? ' class="dim">–' : '>' + (x.r15 ? envFmt(x.r15) : '–')) + '</td></tr>';
+       + '<td' + (x.r15 === null ? ' class="dim">–' : ' class="ov">' + (x.r15 ? envFmt(x.r15) : '–')) + '</td></tr>';
   });
-  h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum3) + '</td><td>' + envFmt(R.sum15) + '</td></tr>';
+  h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum3) + '</td><td class="ov" style="font-size:15px">' + envFmt(R.sum15) + '</td></tr>';
   document.getElementById('resTable').innerHTML = h;
   document.getElementById('resSrc').textContent =
     '경사도: 외주 AutoSlope 원본' + (a.WRITER ? ' (' + a.WRITER + ')' : '') + ', 작성일 ' + (a.DATE || '–')
@@ -923,6 +1057,10 @@ function envMapSvg(kind){
     });
   } else {
     o += '<text x="14" y="' + (y + 16) + '" font-size="15" font-weight="700">' + (R.geo.addr || R.addr) + ' — 2등급지 × 경사도 15° 이상 중첩도</text>';
+    /* 핵심 숫자 — 범례 오른쪽에 크게 */
+    o += '<text x="' + (W - 16) + '" y="' + (y + 44) + '" font-size="13" fill="#d00000" text-anchor="end">중첩지 (2등급 × 15° 이상) · 부지의 '
+       + envPct(R.sum15, R.sumAll) + ' · 2등급지의 ' + envPct(R.sum15, R.sum2) + '</text>'
+       + '<text x="' + (W - 16) + '" y="' + (y + 82) + '" font-size="34" font-weight="800" fill="#d00000" text-anchor="end">' + envFmt(R.sum15) + '㎡</text>';
     items = [
       ['<rect width="18" height="12" fill="' + ENV_GCOL[2] + '" fill-opacity=".38" stroke="#0050d0" stroke-width="2"/>', '2등급지 ' + envFmt(R.sum2) + '㎡ (15° 미만 ' + envFmt(R.sum2 - R.sum15) + '㎡)'],
       ['<rect width="18" height="12" fill="url(#hO)" stroke="#e00000"/>', '중첩지 (2등급 × 15° 이상) ' + envFmt(R.sum15) + '㎡' + small(m.lab.over)],
@@ -1002,6 +1140,8 @@ function envExcel(){
               ['대장면적(㎡)', R.daejang], ['환경등급', 'NEINS 국토환경성평가지도'], [], ['경사도', '전체(㎡)', '2등급지(㎡)', '3등급지(㎡)', '중첩지 = 2등급 × 15° 이상(㎡)']];
   R.classes.forEach(function(x){ rows.push([x.cl.label, Math.round(x.all), Math.round(x.r2), Math.round(x.r3), x.r15 === null ? '' : Math.round(x.r15)]); });
   rows.push(['합계', Math.round(R.sumAll), Math.round(R.sum2), Math.round(R.sum3), Math.round(R.sum15)]);
+  rows.push([]);
+  rows.push(['중첩지 비율', '부지 전체 대비', envPct(R.sum15, R.sumAll), '2등급지 대비', envPct(R.sum15, R.sum2)]);
   var ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = [{ wch:14 }, { wch:14 }, { wch:14 }, { wch:20 }];
   var wb = XLSX.utils.book_new();
