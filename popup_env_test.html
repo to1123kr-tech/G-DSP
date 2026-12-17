@@ -116,6 +116,7 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
    검증: 2026-12-16, 화성 112-26 일원(일진전기) 14.89 DXF로 사용자 손계산과 0.1% 이내 일치
    순서 (기반문서 §8-D "검증 통과")
      1. ATTRIB 읽기 (S00~S40·AREA·AVERAGESLP·DATE·WRITER) — 파일 전체에서
+        없으면 note 레이어 TEXT 표 → 그것도 없으면 해치 면적 (2026-12-17 독정리 산128-2: ATTRIB 없음 · UTF-8 · 옮겨진 TM 좌표)
      2. 부지경계 = 레이어 1의 가장 큰 폴리곤
      3. 구간별 해치 합치기 → 부지경계로 자르기 (표 안의 색상 견본 30㎡ 제거)
      4. 좌표 복원 — 지번 주변 필지와 꼭짓점 차이 투표
@@ -167,12 +168,18 @@ function envOnFile(inp){
   msg.textContent = '읽는 중… (' + (f.size/1024/1024).toFixed(1) + 'MB)';
   var rd = new FileReader();
   rd.onload = function(){
-    /* AutoSlope 출력은 한글 cp949 — 브라우저의 euc-kr 디코더가 cp949를 포함한다 */
-    var text = new TextDecoder('euc-kr').decode(new Uint8Array(rd.result));
-    envLoadText(text, f.name);
+    envLoadText(envDecode(rd.result), f.name);
   };
   rd.onerror = function(){ msg.innerHTML = '<span class="err">파일을 읽지 못했어요</span>'; };
   rd.readAsArrayBuffer(f);
+}
+
+/* DXF 2007(AC1021) 이상은 UTF-8, 그 전은 한글 cp949 (브라우저 euc-kr 디코더가 cp949 포함).
+   UTF-8로 깨짐 없이 풀리면 UTF-8 — 독정리 산128-2(AC1032)를 euc-kr로 풀면 '40이상'·'합계'가 깨져 표를 못 읽었다 */
+function envDecode(buf){
+  var u8 = new Uint8Array(buf);
+  try{ return new TextDecoder('utf-8', { fatal:true }).decode(u8); }
+  catch(e){ return new TextDecoder('euc-kr').decode(u8); }
 }
 
 function envLoadText(text, name){
@@ -181,14 +188,16 @@ function envLoadText(text, name){
     var d = envParseDxf(text);
     ENV.dxf = d; ENV.fileName = name;
     var a = d.attrs, nH = d.hatches.length;
-    var ok = a.AREA && d.site;
+    var ok = d.site && (a.AREA || nH);
     msg.innerHTML = (ok ? '<span class="okc">✅ 읽음</span>' : '<span class="err">⚠ 경사도 정보가 부족해요</span>')
       + ' · 평균경사 <b>' + (a.AVERAGESLP || '?') + '°</b> · 표 면적 ' + (a.AREA || '?') + '㎡'
+      + ' · 표 출처 ' + d.attrSrc + (d.attrSrc === '해치' ? ' <span class="warn">(구간 면적표가 없어 해치 면적으로 계산)</span>' : '')
+      + (d.real ? ' · 좌표 TM 형식(실행 때 지번과 대조)' : ' · 로컬 좌표(실행 때 위치 맞춤)')
       + ' · 작성일 ' + (a.DATE || '?') + ' · 해치 ' + nH + '개'
       + (d.site ? ' · 부지경계 ' + envFmt(d.siteArea) + '㎡' : ' · <span class="err">부지경계(레이어 1) 없음</span>')
       + (d.scale !== 1 ? ' · <span class="warn">mm 단위로 보여 ÷1000 했어요</span>' : '');
     var dj = document.getElementById('envDaejang');
-    if(a.AREA) dj.value = parseFloat(a.AREA).toFixed(2);
+    dj.value = a.AREA ? parseFloat(a.AREA).toFixed(2) : d.siteArea ? d.siteArea.toFixed(2) : '';
     document.getElementById('envRun').disabled = !ok;
   }catch(e){
     console.error(e);
@@ -219,12 +228,23 @@ function envParseDxf(text){
   while(s < n && !(c(s) === '2' && v(s) === 'ENTITIES')) s += 2;
   if(s >= n) throw new Error('ENTITIES 구역이 없어요');
 
-  var siteRings = [], hatches = [];
+  var siteRings = [], hatches = [], texts = [];
   var i2 = s + 2;
   while(i2 < n){
     if(c(i2) !== '0'){ i2 += 2; continue; }
     var t = v(i2);
     if(t === 'ENDSEC') break;
+    if(t === 'TEXT'){
+      var j3 = i2 + 2, tx = { lay:'', x:0, y:0, s:'' };
+      while(j3 < n && c(j3) !== '0'){
+        var c3 = c(j3);
+        if(c3 === '8') tx.lay = v(j3); else if(c3 === '10') tx.x = parseFloat(v(j3));
+        else if(c3 === '20') tx.y = parseFloat(v(j3)); else if(c3 === '1') tx.s = v(j3);
+        j3 += 2;
+      }
+      texts.push(tx);
+      i2 = j3; continue;
+    }
     if(t === 'LWPOLYLINE'){
       var j2 = i2 + 2, lay = '', pts = [], px = null;
       while(j2 < n && c(j2) !== '0'){
@@ -249,6 +269,11 @@ function envParseDxf(text){
   var site = null, siteArea = 0;
   siteRings.forEach(function(rg){ var a = Math.abs(envRingArea(rg)); if(a > siteArea){ siteArea = a; site = rg; } });
 
+  /* ③-2 표 출처 — ATTRIB가 없는 출력(독정리 산128-2, 2026-12-17)은 같은 표가 note 레이어 TEXT로만 있다.
+          그것도 없으면 해치 면적(부지 안)으로 계산한다 (envRun) */
+  var attrSrc = 'ATTRIB';
+  if(!attrs.AREA){ attrSrc = envNoteTable(texts, attrs) ? '표 글자' : '해치'; }
+
   /* ④ 단위 확인 — 사용자 도면처럼 mm로 그려졌으면 면적이 10⁶배 → ÷1000 */
   var scale = 1, AREA = parseFloat(attrs.AREA);
   if(site && AREA > 0 && siteArea / AREA > 1e5){
@@ -257,7 +282,35 @@ function envParseDxf(text){
     siteArea *= scale * scale;
     hatches.forEach(function(h){ h.loops.forEach(function(lp){ lp.pts = lp.pts.map(function(p){ return [p[0]*scale, p[1]*scale]; }); }); });
   }
-  return { attrs:attrs, site:site, siteArea:siteArea, siteCount:siteRings.length, hatches:hatches, scale:scale };
+  /* ⑤ 이미 실제 좌표(TM, 수십만 m)면 위치 맞추기가 필요 없다. 로컬 좌표 출력은 0~수천 m */
+  var real = !!site && site.every(function(p){ return p[0] > 50000 && p[1] > 50000; });
+  return { attrs:attrs, attrSrc:attrSrc, site:site, siteArea:siteArea, siteCount:siteRings.length, hatches:hatches, scale:scale, real:real };
+}
+
+/* note 레이어 TEXT 표 → attrs (S00~S40 · AREA · AVERAGESLP). 같은 줄(y)끼리 묶어 x 순으로:
+   [구간 '0-5' · 격자수 · 면적 · 비율% · 구간] / [합계 · 격자수 · 면적 · 100%] / [평균경사 · 14.85°] */
+function envNoteTable(texts, attrs){
+  var src = texts.filter(function(t){ return t.lay === 'note'; });
+  if(!src.length) src = texts;
+  var rows = [];
+  src.forEach(function(t){
+    var r = rows.filter(function(r){ return Math.abs(r.y - t.y) < 0.8; })[0];
+    if(!r){ r = { y:t.y, items:[] }; rows.push(r); }
+    r.items.push(t);
+  });
+  var got = 0;
+  rows.forEach(function(r){
+    r.items.sort(function(a, b){ return a.x - b.x; });
+    var head = r.items[0].s.replace(/\s/g, '');
+    var nums = r.items.slice(1).map(function(t){ return t.s.trim(); }).filter(function(s){ return /^-?\d+(\.\d+)?$/.test(s); });
+    var m = head.match(/^(\d+)(-\d+|이상)$/);
+    if(m && nums.length >= 2){
+      var tag = 'S' + ('0' + parseInt(m[1], 10)).slice(-2);
+      if(!(tag in attrs)){ attrs[tag] = nums[1]; got++; }
+    } else if(head === '합계' && nums.length >= 2) attrs.AREA = nums[1];
+    else if(/평균/.test(head) && r.items[1]) attrs.AVERAGESLP = String(parseFloat(r.items[1].s));
+  });
+  return got > 0 && !!attrs.AREA;
 }
 
 /* HATCH 하나 — 경계 루프만 읽는다.
@@ -393,6 +446,19 @@ async function envGeoref(site, query){
   return { dx:med(dxs), dy:med(dys), votes:top.cnt, second:second, nParcelPts:V.length, addr:it.parcel, pnu:it.pnu };
 }
 
+/* 실제 좌표 DXF — 이동 없이 쓰되, 지번 지점과 부지 중심이 1km 안인지 확인.
+   멀면 다른 원점(서부·동부) 좌표일 수 있으니 투표로 넘긴다 */
+async function envGeoCheck(site, query){
+  var s = await (await fetch(API + '/api/vw-search?query=' + encodeURIComponent(query))).json();
+  if(!s.ok || !s.items || !s.items.length) throw new Error('지번을 못 찾았어요: ' + query);
+  var it = s.items[0];
+  var q = proj4('EPSG:3857', 'EPSG:5186', [parseFloat(it.point.x), parseFloat(it.point.y)]);
+  var cx = 0, cy = 0;
+  site.forEach(function(p){ cx += p[0]; cy += p[1]; });
+  cx /= site.length; cy /= site.length;
+  return { dx:0, dy:0, real:true, dist:Math.hypot(q[0] - cx, q[1] - cy), addr:it.parcel, pnu:it.pnu };
+}
+
 /* ══════════ 4. NEINS — 다각형 → 등급별 면적 ══════════ */
 async function envNeins(mp, dx, dy, addr){
   var parts = [];
@@ -423,7 +489,7 @@ async function envRun(){
   var d = ENV.dxf; if(!d) return;
   var addr = document.getElementById('envAddr').value.trim();
   var daejang = parseFloat(document.getElementById('envDaejang').value);
-  var AREA = parseFloat(d.attrs.AREA);
+  var AREA = parseFloat(d.attrs.AREA) || d.siteArea;
   if(!addr){ alert('지번을 입력하세요'); return; }
   if(!(daejang > 0)){ alert('대장면적을 확인하세요'); return; }
   var btn = document.getElementById('envRun'); btn.disabled = true;
@@ -432,7 +498,7 @@ async function envRun(){
   document.getElementById('res').style.display = 'none';
   try{
     var K = daejang / AREA;
-    envStep('read', '경사도 표 읽음 — 평균 ' + d.attrs.AVERAGESLP + '° · 표 면적 ' + AREA.toFixed(2) + '㎡ · 보정계수 ×' + K.toFixed(6), 'ok');
+    envStep('read', '경사도 표 읽음(' + d.attrSrc + ') — 평균 ' + (d.attrs.AVERAGESLP || '?') + '° · 표 면적 ' + AREA.toFixed(2) + '㎡ · 보정계수 ×' + K.toFixed(6), 'ok');
 
     /* 구간별 해치 → 부지로 자르기 */
     envStep('clip', '구간별 해치를 부지경계로 자르는 중…', 'run');
@@ -446,16 +512,38 @@ async function envRun(){
         geom = polygonClipping.intersection(u, siteMP);
         area = envMultiArea(geom);
       }
-      return { cl:cl, attr:parseFloat(d.attrs[cl.tag]) || 0, geom:geom, area:area, raw:raw, nHatch:hs.length };
+      return { cl:cl, attr:d.attrSrc === '해치' ? area : (parseFloat(d.attrs[cl.tag]) || 0), geom:geom, area:area, raw:raw, nHatch:hs.length };
     });
     var legend = classes.reduce(function(s, x){ return s + (x.raw - x.area); }, 0);
     envStep('clip', '해치 정리 — 부지 밖(범례 색상 견본 등) ' + envFmt(legend) + '㎡ 제외', 'ok');
 
     /* 좌표 복원 */
-    envStep('geo', '위치 맞추는 중… (' + addr + ' 주변 필지)', 'run');
-    var geo = await envGeoref(d.site, addr);
-    var sure = geo.votes >= 10 && geo.votes >= geo.second * 3;
-    envStep('geo', '위치 맞춤 — ' + geo.votes + '표 (2위 ' + geo.second + '표)' + (sure ? '' : ' ⚠ 확신 낮음 — 지번을 확인하세요'), sure ? 'ok' : 'err');
+    /* TM처럼 큰 좌표라도 실제 좌표가 아닐 수 있다 — 독정리 산128-2는 실제에서 (−2,018, −789)m 옮겨진 좌표였음.
+       지번 지점과 1km 안이면 그대로, 아니면 투표 */
+    var geo = null, sure, far = '';
+    if(d.real){
+      envStep('geo', '좌표 확인 중… (' + addr + ')', 'run');
+      geo = await envGeoCheck(d.site, addr);
+      if(geo.dist < 1000) envStep('geo', '실제 좌표 그대로 사용 — 지번 지점에서 ' + envFmt(geo.dist) + 'm', 'ok');
+      else { far = '도면 좌표가 지번에서 ' + (geo.dist / 1000).toFixed(1) + 'km 떨어져 있어 옮겨진 좌표로 보고 '; geo = null; }
+    }
+    if(!geo){
+      envStep('geo', far + '위치 맞추는 중… (' + addr + ' 주변 필지)', 'run');
+      geo = await envGeoref(d.site, addr);
+      sure = geo.votes >= 10 && geo.votes >= geo.second * 3;
+      envStep('geo', far + '위치 맞춤 — ' + geo.votes + '표 (2위 ' + geo.second + '표) · 이동 (' + envFmt(geo.dx) + ', ' + envFmt(geo.dy) + ')m'
+        + (sure ? '' : ' ⚠ 확신 낮음 — 지번을 확인하세요'), sure ? 'ok' : 'err');
+    }
+
+    /* 참고: 지번 필지의 토지대장 면적 — 입력한 대장면적과 다르면 알림만 (부지가 여러 필지·일부일 수 있어 자동으로 바꾸진 않음) */
+    try{
+      var li = await (await fetch(API + '/api/landinfo?pnu=' + geo.pnu)).json();
+      var lf = li.landCharacteristicss && li.landCharacteristicss.field && li.landCharacteristicss.field[0];
+      var lar = lf && parseFloat(lf.lndpclAr);
+      /* 부지가 이 필지와 10% 안으로 비슷할 때만 (14.89처럼 여러 필지에 걸친 부지는 비교 의미 없음) */
+      if(lar > 0 && Math.abs(lar - d.siteArea) / lar < 0.1 && Math.abs(lar - daejang) / lar > 0.001)
+        envStep('daejang', '⚠ 참고: ' + geo.addr + ' 토지대장 ' + envFmt(lar) + '㎡ ≠ 입력 대장면적 ' + daejang.toFixed(2) + '㎡ — 부지가 이 필지 하나면 대장면적 칸을 ' + lar + '으로 바꿔 다시 실행하세요', 'warn');
+    }catch(e){ console.warn('토지대장 면적 확인 실패', e); }
 
     /* NEINS */
     for(var i = 0; i < classes.length; i++){
@@ -509,7 +597,7 @@ function envRender(){
     + ' · 환경등급: NEINS 국토환경성평가지도 · 대장면적 보정 ×' + R.K.toFixed(6) + ' · 단위 ㎡';
 
   /* 계산 근거 */
-  var c = '<table style="margin-top:6px"><tr><th>구간</th><th>표(ATTRIB)</th><th>해치(부지 안)</th><th>차이</th><th>NEINS 합계</th><th>1등급</th><th>2등급</th><th>3등급</th><th>4·5등급</th></tr>';
+  var c = '<table style="margin-top:6px"><tr><th>구간</th><th>표(' + d.attrSrc + ')</th><th>해치(부지 안)</th><th>차이</th><th>NEINS 합계</th><th>1등급</th><th>2등급</th><th>3등급</th><th>4·5등급</th></tr>';
   R.classes.forEach(function(x){
     var g = x.neins ? x.neins.grades : {};
     c +='<tr><td>' + x.cl.label + '</td><td>' + x.attr.toFixed(2) + '</td><td>' + x.area.toFixed(2) + '</td><td>' + (x.area - x.attr).toFixed(2) + '</td>'
@@ -517,8 +605,10 @@ function envRender(){
        + '<td>' + (x.neins ? envFmt(g['3등급'] || 0) : '–') + '</td><td>' + (x.neins ? envFmt((g['4등급'] || 0) + (g['5등급'] || 0)) : '–') + '</td></tr>';
   });
   c += '</table>';
-  c += '<div class="hint" style="margin-top:8px">위치 맞춤 이동량 (' + R.geo.dx.toFixed(3) + ', ' + R.geo.dy.toFixed(3) + ') · 투표 ' + R.geo.votes + ' / 2위 ' + R.geo.second
-     + ' · 필지 꼭짓점 ' + R.geo.nParcelPts + '개 · 부지 밖 해치 ' + envFmt(R.legend) + '㎡ 제외 · 레이어 1 폴리곤 ' + d.siteCount + '개 중 가장 큰 것을 부지로 사용</div>'
+  c += '<div class="hint" style="margin-top:8px">'
+     + (R.geo.real ? '실제 좌표 그대로 사용 (지번 지점까지 ' + envFmt(R.geo.dist) + 'm)'
+                   : '위치 맞춤 이동량 (' + R.geo.dx.toFixed(3) + ', ' + R.geo.dy.toFixed(3) + ') · 투표 ' + R.geo.votes + ' / 2위 ' + R.geo.second + ' · 필지 꼭짓점 ' + R.geo.nParcelPts + '개')
+     + ' · 부지 밖 해치 ' + envFmt(R.legend) + '㎡ 제외 · 레이어 1 폴리곤 ' + d.siteCount + '개 중 가장 큰 것을 부지로 사용</div>'
      + '<div class="hint">표(ATTRIB)가 실측이면 해치와 같고, 이미 대장면적으로 맞춰진 표면 해치보다 보정비율만큼 큽니다. 2등급지 = 표 × (2등급 ÷ NEINS 합계) × 보정.</div>';
   document.getElementById('resCheck').innerHTML = c;
 }
