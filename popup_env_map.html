@@ -218,7 +218,7 @@ neinsLog('nem_ecvam');
 
 /* ══════════ 4. 레이어 창 — 순서 ▲▼ · 진하기 % · 켜고 끄기 (NEINS 레이어 선택 보기 창과 같은 구성) ══════════ */
 var LYR = [
-  { id:'cad', name:'지적도', layer:cadLayer, extra:'' },
+  { id:'cad', name:'지적도', layer:cadLayer, extra:'', noPct:true },   /* 지적도 진하기는 필요 없음(사용자 12-17) — 순서·켜고 끄기만 */
   { id:'grade', name:'국토환경성평가지도', layer:gradeLayer,
     extra:'<select onchange="mGradeType(this.value)">' + NEINS_LAYERS.map(function(x){ return '<option value="' + x[2] + '">' + x[1] + '</option>'; }).join('') + '</select>' }
 ];
@@ -229,8 +229,8 @@ function renderLyr(){
     var pct = Math.round(L.layer.getOpacity() * 100);
     return '<div class="lyr"><div class="nm"><span>' + L.name + '</span>' + L.extra + '</div><div class="ctl">'
       + '<button class="ord" title="위로" onclick="mOrder(\'' + L.id + '\',1)">▲</button><button class="ord" title="아래로" onclick="mOrder(\'' + L.id + '\',-1)">▼</button>'
-      + '<div class="pct"><input type="number" min="0" max="100" step="10" value="' + pct + '" onchange="mOpacity(\'' + L.id + '\',this.value)"><span>%</span>'
-      + '<button onclick="mOpacity(\'' + L.id + '\',' + Math.min(100, pct + 10) + ')">▲</button><button onclick="mOpacity(\'' + L.id + '\',' + Math.max(0, pct - 10) + ')">▼</button></div>'
+      + (L.noPct ? '' : '<div class="pct"><input type="number" min="0" max="100" step="10" value="' + pct + '" onchange="mOpacity(\'' + L.id + '\',this.value)"><span>%</span>'
+      + '<button onclick="mOpacity(\'' + L.id + '\',' + Math.min(100, pct + 10) + ')">▲</button><button onclick="mOpacity(\'' + L.id + '\',' + Math.max(0, pct - 10) + ')">▼</button></div>')
       + '<div class="sw' + (L.layer.getVisible() ? ' on' : '') + '" onclick="mToggle(\'' + L.id + '\')"></div></div></div>';
   }).join('');
   var gsel = document.querySelector('#lyrRows select'); if(gsel) gsel.value = gradeLayer.getSource().getParams().LAYERS;
