@@ -179,6 +179,12 @@ def dwg2dxf_convert():
     import shutil as _sh, subprocess as _sp, tempfile as _tmp
     exe = _sh.which('dwg2dxf')
     if not exe:
+        # gunicorn 서비스 PATH가 가상환경(venv)만 보면 /usr/bin 을 못 찾는다 → 흔한 위치를 직접 확인
+        for _p in ('/usr/bin/dwg2dxf', '/usr/local/bin/dwg2dxf', '/snap/bin/dwg2dxf'):
+            if os.path.exists(_p):
+                exe = _p
+                break
+    if not exe:
         return jsonify({"ok": False, "error": "서버에 DWG 변환기(dwg2dxf, LibreDWG)가 아직 없습니다 — AutoCAD에서 DXF로 저장해 올려주세요"}), 501
     data = request.get_data()
     if not data or len(data) > 40 * 1024 * 1024:
