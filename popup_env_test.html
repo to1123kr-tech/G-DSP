@@ -94,11 +94,21 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
     <div class="meta" id="resMeta"></div>
     <div class="cards">
       <div class="mc"><small>2등급지</small><b id="mc2">–</b></div>
-      <div class="mc"><small>2등급 × 15° 이상</small><b id="mc15">–</b></div>
-      <div class="mc"><small>2등급 아닌 곳</small><b id="mcNot">–</b></div>
+      <div class="mc"><small>3등급지 (해당없음)</small><b id="mcNot">–</b></div>
+      <div class="mc"><small>조경면적 = 2등급 × 15° 이상</small><b id="mc15">–</b></div>
     </div>
     <table id="resTable"></table>
     <div class="src" id="resSrc"></div>
+    <div id="envMapBox" style="margin-top:16px;display:none">
+      <h2>중첩 도면 — 2·3등급 경계 × 경사도 15° 이상</h2>
+      <div id="envMap" style="background:#fff;border-radius:8px;overflow:hidden"></div>
+      <div class="hint" id="envMapNote" style="margin-top:6px"></div>
+      <div class="row noprint" style="margin-top:8px">
+        <button class="btn" onclick="envMapPng()">⬇ 도면 PNG</button>
+        <button class="btn" onclick="envMapDxf(false)">⬇ DXF (외주 경사도 도면에 겹치기)</button>
+        <button class="btn" onclick="envMapDxf(true)">⬇ DXF (실제 좌표 · 중부원점)</button>
+      </div>
+    </div>
     <div class="row noprint" style="margin-top:12px">
       <button class="btn" onclick="envExcel()">⬇ 엑셀 받기</button>
       <button class="btn" onclick="window.print()">🖨 인쇄</button>
@@ -140,6 +150,12 @@ var ENV_CLASSES = [
   { lay:'S040', tag:'S40', label:'40° 이상', lo:40 }
 ];
 var ENV_ECO_LAYER = 'LY000006';      // NEINS 국토환경성평가지도 (법제적 LY000007 · 환경생태 LY000008 은 쓰지 않음)
+/* 등급 지도 타일 — 우리 서버 프록시 (NEINS 직접은 CORS 헤더가 없어 픽셀을 못 읽음) */
+var ENV_WMS = API + '/api/ecvam-wms';
+/* NEINS nem_ecvam 타일 색 = 등급 (2026-12-17 실측: 번짐 없는 정확한 색, 투명 = 등급외·평가외)
+   독정리 산128-2 부지 안 픽셀 면적 2등급 4,940 / 3등급 1,545 ↔ NEINS 분석 4,942 / 1,531 */
+var ENV_PAL = [ [1, 51,102,0], [2, 153,204,0], [3, 204,204,0], [4, 204,153,0], [5, 204,0,0] ];
+var ENV_GCOL = { 1:'#336600', 2:'#99cc00', 3:'#cccc00', 4:'#cc9900', 5:'#cc0000' };
 var ENV = { dxf:null, fileName:'', result:null };
 
 /* ── 진행 표시 ── */
@@ -555,15 +571,26 @@ async function envRun(){
     envStep('neins', 'NEINS 분석 완료', 'ok');
 
     /* 계산: 구간면적(ATTRIB) × 2등급 비율 × 보정 */
-    var sumAll = 0, sum2 = 0, sum15 = 0, g1 = 0;
+    var sumAll = 0, sum2 = 0, sum15 = 0, sum3 = 0, g1 = 0;
     classes.forEach(function(x){
       x.all = x.attr * K;
       x.r2 = (x.neins && x.neins.total > 0) ? x.attr * (x.neins.g2 / x.neins.total) * K : 0;
+      x.r3 = (x.neins && x.neins.total > 0) ? x.attr * ((x.neins.grades['3등급'] || 0) / x.neins.total) * K : 0;
       x.r15 = x.cl.lo >= 15 ? x.r2 : null;
-      sumAll += x.all; sum2 += x.r2; if(x.cl.lo >= 15) sum15 += x.r2;
+      sumAll += x.all; sum2 += x.r2; sum3 += x.r3; if(x.cl.lo >= 15) sum15 += x.r2;
       if(x.neins) g1 += x.neins.grades['1등급'] || 0;
     });
-    ENV.result = { addr:addr, geo:geo, K:K, daejang:daejang, classes:classes, sumAll:sumAll, sum2:sum2, sum15:sum15, g1:g1, legend:legend };
+    /* 중첩 도면 — 등급 지도 타일을 읽어 등급 경계를 만든다. 면적표(위)는 NEINS 분석값이 기준, 도면 면적은 확인용 */
+    var map = null;
+    envStep('grade', 'NEINS 등급 지도 읽는 중… (2·3등급 경계)', 'run');
+    try{
+      map = await envGradeMap(siteMP, geo, classes);
+      envStep('grade', '등급 경계 — 2등급 ' + envFmt(map.area[2] * K) + '㎡ · 중첩 ' + envFmt(map.overArea * K) + '㎡ (도면 기준, 보정 후)', 'ok');
+    }catch(e){
+      console.error(e);
+      envStep('grade', '등급 지도를 못 받아 도면은 생략 — ' + e.message, 'err');
+    }
+    ENV.result = { addr:addr, geo:geo, K:K, daejang:daejang, classes:classes, sumAll:sumAll, sum2:sum2, sum3:sum3, sum15:sum15, g1:g1, legend:legend, map:map };
     envRender();
     envStep('done', '완료', 'ok');
   }catch(e){
@@ -580,17 +607,20 @@ function envRender(){
   document.getElementById('resMeta').innerHTML =
     '<b>' + (R.geo.addr || R.addr) + '</b> 일원 · ' + ENV.fileName + '<br>'
     + '평균경사 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '–') + ' · 대장면적 ' + envFmt(R.daejang) + '㎡'
-    + (R.g1 > 0 ? '<br><span class="err">⚠ 1등급 ' + envFmt(R.g1) + '㎡ 포함 — 1등급은 허가 불가(제척) 대상입니다</span>' : '');
+    + (R.g1 > 0 ? '<br><span class="err">⚠ 1등급 ' + envFmt(R.g1) + '㎡ 포함 — 1등급은 허가 불가(제척) 대상입니다</span>' : '')
+    + (R.sumAll - R.sum2 - R.sum3 > 1 ? '<br><span class="warn">2·3등급 외 ' + envFmt(R.sumAll - R.sum2 - R.sum3) + '㎡ (1·4·5등급·등급외) — 계산 근거에서 확인</span>' : '');
   document.getElementById('mc2').textContent = envFmt(R.sum2) + '㎡';
   document.getElementById('mc15').textContent = envFmt(R.sum15) + '㎡';
-  document.getElementById('mcNot').textContent = envFmt(R.sumAll - R.sum2) + '㎡';
+  document.getElementById('mcNot').textContent = envFmt(R.sum3) + '㎡';
 
-  var h = '<tr><th>경사도</th><th>전체</th><th>2등급지</th><th>2등급 × 15° 이상</th></tr>';
+  /* 실무 판정: 3등급은 버리고, 2등급지 중 15° 이상 = 조경면적 */
+  var h = '<tr><th>경사도</th><th>전체</th><th>2등급지</th><th>3등급지</th><th>조경면적 (2등급 × 15°↑)</th></tr>';
   R.classes.forEach(function(x){
     h += '<tr><td>' + x.cl.label + '</td><td>' + (x.all ? envFmt(x.all) : '–') + '</td><td>' + (x.r2 ? envFmt(x.r2) : '–') + '</td>'
+       + '<td class="dim">' + (x.r3 ? envFmt(x.r3) : '–') + '</td>'
        + '<td' + (x.r15 === null ? ' class="dim">–' : '>' + (x.r15 ? envFmt(x.r15) : '–')) + '</td></tr>';
   });
-  h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum15) + '</td></tr>';
+  h += '<tr class="sum"><td>합계</td><td>' + envFmt(R.sumAll) + '</td><td>' + envFmt(R.sum2) + '</td><td>' + envFmt(R.sum3) + '</td><td>' + envFmt(R.sum15) + '</td></tr>';
   document.getElementById('resTable').innerHTML = h;
   document.getElementById('resSrc').textContent =
     '경사도: 외주 AutoSlope 원본' + (a.WRITER ? ' (' + a.WRITER + ')' : '') + ', 작성일 ' + (a.DATE || '–')
@@ -611,6 +641,274 @@ function envRender(){
      + ' · 부지 밖 해치 ' + envFmt(R.legend) + '㎡ 제외 · 레이어 1 폴리곤 ' + d.siteCount + '개 중 가장 큰 것을 부지로 사용</div>'
      + '<div class="hint">표(ATTRIB)가 실측이면 해치와 같고, 이미 대장면적으로 맞춰진 표면 해치보다 보정비율만큼 큽니다. 2등급지 = 표 × (2등급 ÷ NEINS 합계) × 보정.</div>';
   document.getElementById('resCheck').innerHTML = c;
+  envMapRender();
+}
+
+/* ══════════ 6-2. 중첩 도면 ══════════
+   NEINS 등급 타일(z18, 0.6m/px)을 받아 색 → 등급. 같은 등급 가로 구간을 세로로 이어 직사각형 → 등급별 합치기 → 부지로 자르기.
+   원본 등급 자료가 5m 격자라 경계도 계단(격자) 모양 — 기반문서 §8-D "격자 그대로"가 기본 */
+async function envGradeMap(siteMP, geo, classes){
+  var Z = 18, O = 20037508.342789244, R = 2 * O / 256 / Math.pow(2, Z), T = 256 * R;
+  var s3857 = siteMP[0][0].map(function(p){ return proj4('EPSG:5186', 'EPSG:3857', [p[0] + geo.dx, p[1] + geo.dy]); });
+  var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+  s3857.forEach(function(p){ mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
+  mnx -= 12; mny -= 12; mxx += 12; mxy += 12;
+  var tx0 = Math.floor((mnx + O) / T), tx1 = Math.floor((mxx + O) / T);
+  var ty0 = Math.floor((O - mxy) / T), ty1 = Math.floor((O - mny) / T);
+  var ntx = tx1 - tx0 + 1, nty = ty1 - ty0 + 1;
+  if(ntx * nty > 100) throw new Error('부지가 너무 넓어요 (타일 ' + ntx * nty + '장)');
+  var cv = document.createElement('canvas'); cv.width = ntx * 256; cv.height = nty * 256;
+  var ctx = cv.getContext('2d');
+  var jobs = [];
+  for(var tx = tx0; tx <= tx1; tx++) for(var ty = ty0; ty <= ty1; ty++) jobs.push([tx, ty]);
+  await Promise.all(jobs.map(function(t){
+    var x0 = t[0] * T - O, y1 = O - t[1] * T;
+    var url = ENV_WMS + '?SERVICE=WMS&VERSION=1.1.0&REQUEST=GetMap&FORMAT=image%2Fpng&TRANSPARENT=true&LAYERS=nem_ecvam'
+            + '&WIDTH=256&HEIGHT=256&SRS=EPSG%3A3857&STYLES=&BBOX=' + [x0, y1 - T, x0 + T, y1].join('%2C');
+    return new Promise(function(ok, bad){
+      var im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = function(){ ctx.drawImage(im, (t[0] - tx0) * 256, (t[1] - ty0) * 256); ok(); };
+      im.onerror = function(){ bad(new Error('등급 타일을 못 받았어요 (서버 /api/ecvam-wms 확인)')); };
+      im.src = url;
+    });
+  }));
+  var px = ctx.getImageData(0, 0, cv.width, cv.height).data;
+  function code(i){
+    if(px[i + 3] < 128) return 0;
+    for(var k = 0; k < ENV_PAL.length; k++){
+      var c = ENV_PAL[k];
+      if(Math.abs(px[i] - c[1]) + Math.abs(px[i + 1] - c[2]) + Math.abs(px[i + 2] - c[3]) < 30) return c[0];
+    }
+    return 0;
+  }
+  /* 부지 범위 픽셀만 */
+  var cx0 = tx0 * T - O, cyT = O - ty0 * T;
+  var pa = Math.max(0, Math.floor((mnx - cx0) / R)), pb = Math.min(cv.width, Math.ceil((mxx - cx0) / R));
+  var qa = Math.max(0, Math.floor((cyT - mxy) / R)), qb = Math.min(cv.height, Math.ceil((cyT - mny) / R));
+  var rects = [], open = {};
+  for(var q = qa; q <= qb; q++){
+    var cur = {};
+    if(q < qb){
+      var a = pa, g = code((q * cv.width + pa) * 4);
+      for(var p = pa + 1; p <= pb; p++){
+        var gp = p < pb ? code((q * cv.width + p) * 4) : -1;
+        if(gp !== g){
+          if(g > 0){
+            var key = g + ',' + a + ',' + p;
+            if(open[key]){ open[key].q1 = q + 1; cur[key] = open[key]; delete open[key]; }
+            else cur[key] = { g:g, a:a, b:p, q0:q, q1:q + 1 };
+          }
+          a = p; g = gp;
+        }
+      }
+    }
+    for(var k in open) rects.push(open[k]);
+    open = cur;
+  }
+  /* ⚠ 합치기는 픽셀(정수) 좌표에서 먼저 — 칸마다 따로 좌표변환하면 맞닿은 변이 미세하게 어긋나
+       2등급이 가는 틈으로 조각나고 긴 가로줄이 생겼다 (2026-12-17). 합친 뒤 꼭짓점만 변환 */
+  function loc(pt){
+    var r = proj4('EPSG:3857', 'EPSG:5186', [cx0 + pt[0] * R, cyT - pt[1] * R]);
+    return [r[0] - geo.dx, r[1] - geo.dy];
+  }
+  var byG = {};
+  rects.forEach(function(r){
+    (byG[r.g] = byG[r.g] || []).push([[[r.a, r.q1], [r.b, r.q1], [r.b, r.q0], [r.a, r.q0], [r.a, r.q1]]]);
+  });
+  var geom = {}, area = {};
+  Object.keys(byG).forEach(function(g){
+    var u = polygonClipping.union.apply(null, byG[g]).map(function(poly){ return poly.map(function(rg){ return rg.map(loc); }); });
+    geom[g] = polygonClipping.intersection(u, siteMP);
+    area[g] = envMultiArea(geom[g]);
+    if(area[g] < 0.5){ delete geom[g]; delete area[g]; }
+  });
+  area[2] = area[2] || 0;
+  /* 경사 15° 이상 = 해당 구간 해치(부지로 자른 것) 합 */
+  var steep = classes.filter(function(x){ return x.cl.lo >= 15 && x.geom && x.area > 0.01; }).map(function(x){ return x.geom; });
+  var steepG = steep.length ? polygonClipping.union.apply(null, steep) : [];
+  var over = (geom[2] && steepG.length) ? polygonClipping.intersection(geom[2], steepG) : [];
+  return { geom:geom, area:area, steep:steepG, over:over, overArea:over.length ? envMultiArea(over) : 0, nRect:rects.length };
+}
+
+/* 조각별 면적 글자 — 조각 도면면적 ÷ 등급 도면면적 × 면적표 합계 로 나눠서, 조각 합 = 면적표 값이 되게 한다 (면적 보정과 같은 방식) */
+function envInRing(p, rg){
+  var c = false;
+  for(var i = 0, j = rg.length - 1; i < rg.length; j = i++){
+    var a = rg[i], b = rg[j];
+    if((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+function envInPoly(p, poly){ if(!envInRing(p, poly[0])) return false; for(var k = 1; k < poly.length; k++) if(envInRing(p, poly[k])) return false; return true; }
+function envEdgeDist(p, poly){
+  var m = Infinity;
+  poly.forEach(function(rg){ for(var i = 0; i < rg.length - 1; i++){
+    var a = rg[i], b = rg[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+    var t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+    m = Math.min(m, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy));
+  } });
+  return m;
+}
+/* 다각형 안에서 경계와 가장 먼 점 (24×24 격자 탐색) */
+function envLabelPt(poly){
+  var r = poly[0], mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+  r.forEach(function(p){ mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
+  var best = null, bd = -1, N = 24;
+  for(var i = 0; i <= N; i++) for(var j = 0; j <= N; j++){
+    var p = [mnx + (mxx - mnx) * (i + .5) / (N + 1), mny + (mxy - mny) * (j + .5) / (N + 1)];
+    if(!envInPoly(p, poly)) continue;
+    var dd = envEdgeDist(p, poly);
+    if(dd > bd){ bd = dd; best = p; }
+  }
+  return { p:best || r[0], room:bd };
+}
+function envPieces(mp, total, avoid){
+  var raw = envMultiArea(mp || []);
+  return (mp || []).map(function(poly){
+    var a = envMultiArea([poly]), lpoly = poly;
+    /* 2등급 글자는 조경면적(빗금) 밖에 — 남는 부분 중 가장 큰 곳 */
+    if(avoid && avoid.length){
+      var rest = polygonClipping.difference([poly], avoid), big = 0;
+      rest.forEach(function(q){ var qa = envMultiArea([q]); if(qa > big){ big = qa; lpoly = q; } });
+    }
+    var lp = envLabelPt(lpoly);
+    return { poly:poly, area:raw ? a / raw * total : 0, p:lp.p, room:lp.room };
+  }).filter(function(x){ return x.area >= 0.5; });
+}
+/* 글자를 다는 조각 — 10㎡ 이상이고 글자 들어갈 폭(경계까지 1m 이상)이 있는 것. 나머지는 범례에 "작은 조각 n개 합" */
+function envBig(pc){ return pc.area >= 10 && pc.room >= 1; }
+
+function envMapRender(){
+  var R = ENV.result, box = document.getElementById('envMapBox');
+  if(!R.map){ box.style.display = 'none'; return; }
+  var m = R.map;
+  m.lab = { 2:envPieces(m.geom[2], R.sum2, m.over), 3:envPieces(m.geom[3], R.sum3), over:envPieces(m.over, R.sum15) };
+  box.style.display = 'block';
+  document.getElementById('envMap').innerHTML = envMapSvg();
+  var m = R.map, g = m.area, K = R.K;
+  document.getElementById('envMapNote').innerHTML =
+    '도면 면적(보정 후): 2등급 ' + envFmt(g[2] * K) + ' · 3등급 ' + envFmt((g[3] || 0) * K)
+    + (g[1] ? ' · <span class="err">1등급 ' + envFmt(g[1] * K) + '</span>' : '') + ((g[4] || g[5]) ? ' · 4·5등급 ' + envFmt(((g[4] || 0) + (g[5] || 0)) * K) : '')
+    + ' · 조경(2등급 × 15°↑) ' + envFmt(m.overArea * K) + '㎡<br>'
+    + '등급 자료가 5m 격자라 경계가 계단 모양이고 도면 면적은 면적표와 몇 ㎡ 다릅니다. <b>도면 글자 면적은 면적표 합계에 맞춰 조각별로 나눈 값</b>입니다 (조각 합 = 면적표).';
+}
+
+/* SVG — 흰 바탕 (인쇄·첨부용) */
+function envMapSvg(){
+  var R = ENV.result, d = ENV.dxf, m = R.map, site = d.site;
+  var mnx = Infinity, mny = Infinity, mxx = -Infinity, mxy = -Infinity;
+  site.forEach(function(p){ mnx = Math.min(mnx, p[0]); mxx = Math.max(mxx, p[0]); mny = Math.min(mny, p[1]); mxy = Math.max(mxy, p[1]); });
+  var pad = Math.max(mxx - mnx, mxy - mny) * 0.06;
+  mnx -= pad; mny -= pad; mxx += pad; mxy += pad;
+  var W = 900, s = W / (mxx - mnx), H = Math.round((mxy - mny) * s), LH = 136;
+  if(H > 1100){ s = 1100 / (mxy - mny); H = 1100; W = Math.round((mxx - mnx) * s); }
+  function P(p){ return ((p[0] - mnx) * s).toFixed(1) + ' ' + ((mxy - p[1]) * s).toFixed(1); }
+  function path(mp){
+    var o = '';
+    (mp || []).forEach(function(poly){ poly.forEach(function(rg){ o += 'M' + rg.map(P).join('L') + 'Z'; }); });
+    return o;
+  }
+  var o = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + (H + LH) + '" width="100%" style="display:block;font-family:Malgun Gothic,sans-serif">'
+    + '<defs><pattern id="hS" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="#555" stroke-width="1"/></pattern>'
+    + '<pattern id="hO" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#e00000" stroke-width="2"/></pattern></defs>'
+    + '<rect width="' + W + '" height="' + (H + LH) + '" fill="#fff"/>';
+  [1, 3, 4, 5, 2].forEach(function(g){
+    if(m.geom[g]) o += '<path d="' + path(m.geom[g]) + '" fill="' + ENV_GCOL[g] + '" fill-opacity=".38" fill-rule="evenodd"/>';
+  });
+  if(m.steep.length) o += '<path d="' + path(m.steep) + '" fill="url(#hS)" fill-rule="evenodd"/>';
+  if(m.over.length) o += '<path d="' + path(m.over) + '" fill="url(#hO)" stroke="#e00000" stroke-width="1.6" fill-rule="evenodd"/>';
+  if(m.geom[2]) o += '<path d="' + path(m.geom[2]) + '" fill="none" stroke="#0050d0" stroke-width="2.6" fill-rule="evenodd"/>';
+  o += '<path d="' + path([[site]]) + '" fill="none" stroke="#000" stroke-width="2.4"/>';
+  /* 조각별 면적 글자 (흰 테두리로 빗금 위에서도 읽히게) */
+  function label(pc, txt, col){
+    var fs = Math.max(10, Math.min(16, pc.room * s * 0.7));
+    var xy = P(pc.p).split(' ');
+    return '<text x="' + xy[0] + '" y="' + xy[1] + '" font-size="' + fs.toFixed(1) + '" font-weight="700" fill="' + col + '" text-anchor="middle" dominant-baseline="middle"'
+      + ' stroke="#fff" stroke-width="3.5" paint-order="stroke">' + txt + '</text>';
+  }
+  (m.lab[3] || []).filter(envBig).forEach(function(pc){ o += label(pc, '3등급 ' + envFmt(pc.area) + '㎡', '#7a6a00'); });
+  (m.lab[2] || []).filter(envBig).forEach(function(pc){ o += label(pc, '2등급 ' + envFmt(pc.area) + '㎡', '#0050d0'); });
+  (m.lab.over || []).filter(envBig).forEach(function(pc){ o += label(pc, '조경 ' + envFmt(pc.area) + '㎡', '#d00000'); });
+  function small(list){ var s = (list || []).filter(function(pc){ return !envBig(pc); }); return s.length ? ' (작은 조각 ' + s.length + '개 ' + envFmt(s.reduce(function(t, pc){ return t + pc.area; }, 0)) + '㎡ 포함)' : ''; }
+  /* 방위 · 축척 */
+  o += '<g transform="translate(' + (W - 34) + ',40)"><path d="M0 -24L9 8L0 2L-9 8Z" fill="#000"/><text y="24" text-anchor="middle" font-size="14" font-weight="700">N</text></g>';
+  var nice = [5, 10, 20, 50, 100, 200, 500].filter(function(v){ return v * s < W * 0.25; }).pop() || 5;
+  o += '<g transform="translate(16,' + (H - 16) + ')"><rect width="' + (nice * s).toFixed(1) + '" height="6" fill="#000"/>'
+     + '<text y="-6" font-size="12">' + nice + 'm</text></g>';
+  /* 범례 */
+  var y = H + 10, K = R.K, g = m.area;
+  o += '<line x1="0" y1="' + H + '" x2="' + W + '" y2="' + H + '" stroke="#999"/>';
+  o += '<text x="14" y="' + (y + 16) + '" font-size="15" font-weight="700">' + (R.geo.addr || R.addr) + ' — 국토환경성평가 × 경사도 중첩</text>';
+  var items = [
+    ['<rect width="18" height="12" fill="' + ENV_GCOL[2] + '" fill-opacity=".38" stroke="#0050d0" stroke-width="2"/>', '2등급지 (경계 파란선) ' + envFmt(R.sum2) + '㎡' + small(m.lab[2])],
+    ['<rect width="18" height="12" fill="' + ENV_GCOL[3] + '" fill-opacity=".38"/>', '3등급지 — 해당없음 ' + envFmt(R.sum3) + '㎡' + small(m.lab[3])],
+    ['<rect width="18" height="12" fill="url(#hS)" stroke="#555"/>', '경사도 15° 이상'],
+    ['<rect width="18" height="12" fill="url(#hO)" stroke="#e00000"/>', '조경면적 (2등급 × 15°↑) ' + envFmt(R.sum15) + '㎡' + small(m.lab.over)]
+  ];
+  items.forEach(function(it, i){
+    var x = 14, yy = y + 34 + i * 20;
+    o += '<g transform="translate(' + x + ',' + (yy - 10) + ')">' + it[0] + '<text x="26" y="11" font-size="13">' + it[1] + '</text></g>';
+  });
+  o += '<text x="' + (W - 14) + '" y="' + (H + LH - 8) + '" font-size="10.5" fill="#666" text-anchor="end">환경등급: NEINS 국토환경성평가지도 · 경사도: 외주 AutoSlope · 면적은 대장면적 보정(×' + K.toFixed(4) + ')</text>';
+  return o + '</svg>';
+}
+
+function envSaveBlob(blob, name){
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+}
+function envFileBase(){ return '환경성평가_' + (ENV.result.geo.addr || ENV.result.addr).replace(/\s+/g, '_'); }
+
+function envMapPng(){
+  var svg = envMapSvg();
+  var vb = svg.match(/viewBox="0 0 (\d+) (\d+)"/), w = +vb[1], h = +vb[2];
+  var im = new Image();
+  im.onload = function(){
+    var cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
+    var c = cv.getContext('2d'); c.scale(2, 2); c.drawImage(im, 0, 0, w, h);
+    cv.toBlob(function(b){ envSaveBlob(b, envFileBase() + '_중첩도면.png'); }, 'image/png');
+  };
+  im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('width="100%"', 'width="' + w + '" height="' + h + '"'));
+}
+
+/* DXF R12 — 레이어 이름은 영문(브라우저에서 cp949로 못 쓰고, 한글 레이어는 캐드에서 깨질 수 있음)
+   ENV_G1~G5 등급 영역 / ENV_OVERLAP 중첩지 — 닫힌 폴리라인. 해치는 캐드에서 */
+function envMapDxf(real){
+  var R = ENV.result, d = ENV.dxf, m = R.map; if(!m) return;
+  var o = ['0', 'SECTION', '2', 'ENTITIES'];
+  function put(mp, lay, col){
+    (mp || []).forEach(function(poly){ poly.forEach(function(rg){
+      o.push('0', 'POLYLINE', '8', lay, '62', col, '66', '1', '70', '1', '10', '0', '20', '0', '30', '0');
+      var pts = rg.slice(); var f = pts[0], l = pts[pts.length - 1];
+      if(f[0] === l[0] && f[1] === l[1]) pts.pop();
+      pts.forEach(function(p){
+        var x = real ? p[0] + R.geo.dx : p[0] / d.scale, y = real ? p[1] + R.geo.dy : p[1] / d.scale;
+        o.push('0', 'VERTEX', '8', lay, '10', x.toFixed(4), '20', y.toFixed(4), '30', '0');
+      });
+      o.push('0', 'SEQEND', '8', lay);
+    }); });
+  }
+  var COL = { 1:'3', 2:'5', 3:'2', 4:'30', 5:'1' };
+  Object.keys(m.geom).forEach(function(g){ put(m.geom[g], 'ENV_G' + g, COL[g]); });
+  put(m.over, 'ENV_OVERLAP', '6');
+  if(real) put([[d.site]], 'ENV_SITE', '7');
+  /* 면적 글자 — 한글은 \U+XXXX (캐드 TEXT가 읽는 유니코드 표기, 파일 자체는 ASCII) */
+  function esc(t){ return t.replace(/[^\x20-\x7e]/g, function(ch){ return '\\U+' + ('000' + ch.charCodeAt(0).toString(16).toUpperCase()).slice(-4); }); }
+  var bb = d.site.reduce(function(b, p){ return [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])]; }, [Infinity, Infinity, -Infinity, -Infinity]);
+  var th = Math.max(1, Math.hypot(bb[2] - bb[0], bb[3] - bb[1]) / 90);       /* 글자 높이(m) — 부지 대각선의 1/90 */
+  function txt(pc, t, col){
+    var x = real ? pc.p[0] + R.geo.dx : pc.p[0] / d.scale, y = real ? pc.p[1] + R.geo.dy : pc.p[1] / d.scale, h = real ? th : th / d.scale;
+    o.push('0', 'TEXT', '8', 'ENV_TEXT', '62', col, '10', x.toFixed(4), '20', y.toFixed(4), '30', '0', '40', h.toFixed(3),
+           '1', esc(t), '72', '1', '11', x.toFixed(4), '21', y.toFixed(4), '31', '0', '73', '2');
+  }
+  var lab = m.lab || {};
+  /* DXF는 작은 조각까지 전부 글자 (캐드에서 지우기 쉬움) */
+  (lab[2] || []).forEach(function(pc){ txt(pc, '2등급 ' + envFmt(pc.area) + '㎡', '5'); });
+  (lab[3] || []).forEach(function(pc){ txt(pc, '3등급 ' + envFmt(pc.area) + '㎡', '2'); });
+  (lab.over || []).forEach(function(pc){ txt(pc, '조경 ' + envFmt(pc.area) + '㎡', '6'); });
+  o.push('0', 'ENDSEC', '0', 'EOF');
+  envSaveBlob(new Blob([o.join('\r\n') + '\r\n'], { type:'application/dxf' }), envFileBase() + (real ? '_등급경계_실좌표.dxf' : '_등급경계_외주도면좌표.dxf'));
 }
 
 /* ══════════ 7. 엑셀 ══════════ */
@@ -618,9 +916,9 @@ function envExcel(){
   var R = ENV.result; if(!R) return;
   var a = ENV.dxf.attrs;
   var rows = [['국토환경성평가 × 경사도 면적표'], [], ['위치', (R.geo.addr || R.addr) + ' 일원'], ['경사도', '외주 AutoSlope 원본 · 평균 ' + a.AVERAGESLP + '° · 작성일 ' + (a.DATE || '')],
-              ['대장면적(㎡)', R.daejang], ['환경등급', 'NEINS 국토환경성평가지도'], [], ['경사도', '전체(㎡)', '2등급지(㎡)', '2등급 × 15° 이상(㎡)']];
-  R.classes.forEach(function(x){ rows.push([x.cl.label, Math.round(x.all), Math.round(x.r2), x.r15 === null ? '' : Math.round(x.r15)]); });
-  rows.push(['합계', Math.round(R.sumAll), Math.round(R.sum2), Math.round(R.sum15)]);
+              ['대장면적(㎡)', R.daejang], ['환경등급', 'NEINS 국토환경성평가지도'], [], ['경사도', '전체(㎡)', '2등급지(㎡)', '3등급지(㎡)', '조경면적 = 2등급 × 15° 이상(㎡)']];
+  R.classes.forEach(function(x){ rows.push([x.cl.label, Math.round(x.all), Math.round(x.r2), Math.round(x.r3), x.r15 === null ? '' : Math.round(x.r15)]); });
+  rows.push(['합계', Math.round(R.sumAll), Math.round(R.sum2), Math.round(R.sum3), Math.round(R.sum15)]);
   var ws = XLSX.utils.aoa_to_sheet(rows);
   ws['!cols'] = [{ wch:14 }, { wch:14 }, { wch:14 }, { wch:20 }];
   var wb = XLSX.utils.book_new();

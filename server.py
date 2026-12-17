@@ -148,6 +148,28 @@ def kigam_wms_proxy():
         logger.error(f"[kigam-wms] {e}")
         return b'', 404
 
+@app.route('/api/ecvam-wms')
+@cache.cached(timeout=86400, query_string=True)
+def ecvam_wms_proxy():
+    """NEINS 국토환경성평가 WMS 프록시 (CORS 우회 — popup_neins PNG 저장에 지도가 까맣게 나오던 문제)
+    원본: https://ecvam.neins.go.kr/apicall.do (키 없이 GetMap 응답, CORS 헤더 없음 → 캔버스 오염)
+    ⚠ 지도가 요청하는 격자 맞춘 타일만 응답함. 임의 범위(BBOX)는 0바이트 — 테스트 2026-12-17
+    열린 프록시가 되지 않게 GetMap + nem_ecvam* 레이어만 허용
+    """
+    try:
+        params = dict(request.args)
+        if params.get('REQUEST') != 'GetMap' or not str(params.get('LAYERS', '')).startswith('nem_ecvam'):
+            return b'', 400
+        r = req.get('https://ecvam.neins.go.kr/apicall.do', params=params,
+                    headers={"Referer": "https://gdsp.kr/", "User-Agent": "Mozilla/5.0"}, timeout=15)
+        resp = make_response(r.content)
+        resp.headers['Content-Type'] = r.headers.get('Content-Type', 'image/png')
+        resp.headers['Access-Control-Allow-Origin'] = '*'
+        return resp
+    except Exception as e:
+        logger.error(f"[ecvam-wms] {e}")
+        return b'', 404
+
 @app.route('/api/geo-map')
 @cache.cached(timeout=3600, query_string=True)
 def geo_map_proxy():

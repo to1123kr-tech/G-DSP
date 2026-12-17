@@ -389,6 +389,14 @@ function showError(msg) {
   document.getElementById('resultSec').classList.add('show');
 }
 
+// 전체 면적 — NEINS resultTotal은 평가지도 3종(LY000006·7·8)을 다 더한 값이라 필지 면적의 3배로 나온다
+// (독정리 산128-2: 6,473㎡ → 19,418). 국토환경성평가지도(LY000006) 한 층의 합으로 쓴다
+function neinsTotal(info) {
+  var eco = (info.resultList || []).filter(function(x) { return x.layerId === 'LY000006'; })[0];
+  if (!eco) return info.resultTotal || 0;
+  return (eco.resultList || []).reduce(function(s, x) { return s + (parseFloat(x.valueM2) || 0); }, 0);
+}
+
 // 결과 렌더링
 function renderResult(data) {
   document.getElementById('resultSec').classList.add('show');
@@ -401,7 +409,7 @@ function renderResult(data) {
   document.getElementById('resultAddr').textContent = '📍 ' + addr;
 
   // 전체 면적
-  var total = info.resultTotal || 0;
+  var total = neinsTotal(info);
   document.getElementById('resultTotal').textContent = formatArea(total);
 
   // 미니 지도 (개별 필지 폴리곤들 + NEINS WMS)
@@ -430,6 +438,29 @@ function renderResult(data) {
 var miniMapInstance = null;
 var miniWmsLayer = null;
 var miniParcelLayer = null;
+
+/* NEINS 등급 지도 레이어 — 타일을 우리 서버(/api/ecvam-wms)로 받는다.
+   NEINS 직접 타일은 CORS 헤더가 없어 캔버스가 오염 → PNG/JPG 저장 때 지도가 까맣게 나왔다 (2026-12-17 독정리 산128-2).
+   ecvamLayerCreate는 그대로 불러 NEINS 호출 기록은 남기고, 소스만 바꾼다.
+   서버 프록시가 아직 없으면(재시작 전 등) 첫 타일 실패 때 원래 소스로 되돌려 지도는 계속 보이게 한다 */
+function neinsWmsLayer(layerName) {
+  var layer = ecvamLayerCreate(layerName, 'true');
+  var direct = layer.getSource();
+  var proxied = new ol.source.TileWMS({
+    url: PROXY + '/api/ecvam-wms',
+    params: { 'LAYERS': layerName, 'VERSION': '1.1.0' },
+    crossOrigin: 'anonymous'
+  });
+  var fellBack = false;
+  proxied.on('tileloaderror', function() {
+    if (fellBack) return;
+    fellBack = true;
+    console.warn('ecvam-wms 프록시 실패 → NEINS 직접 (이 경우 PNG 저장 시 지도는 까맣게 나옴)');
+    layer.setSource(direct);
+  });
+  layer.setSource(proxied);
+  return layer;
+}
 
 function renderMiniMap(polygonsList, wmsLayerName) {
   // polygonsList: ["POLYGON((..))", "POLYGON((..))"] 배열 또는 단일 문자열
@@ -483,7 +514,7 @@ function renderMiniMap(polygonsList, wmsLayerName) {
     if (typeof ecvamLayerCreate !== 'function') {
       console.warn('NEINS API 로드 안 됨, 기본 지도만');
     } else {
-      miniWmsLayer = ecvamLayerCreate(wmsLayerName, 'true');
+      miniWmsLayer = neinsWmsLayer(wmsLayerName);
     }
 
     // 필지 벡터 레이어 (복수 모두)
@@ -538,7 +569,7 @@ function changeAnalysisTarget() {
   if (miniWmsLayer) {
     miniMapInstance.removeLayer(miniWmsLayer);
   }
-  miniWmsLayer = ecvamLayerCreate(newLayerName, 'true');
+  miniWmsLayer = neinsWmsLayer(newLayerName);
   miniMapInstance.getLayers().insertAt(0, miniWmsLayer);
 
   toast('지도 변경: ' + document.getElementById('analysisTarget').selectedOptions[0].text, 'ok');
@@ -635,7 +666,7 @@ function downloadXLSX() {
   var wb = XLSX.utils.book_new();
 
   // 요약
-  var summary = [['NEINS 환경성평가 분석 결과'], [], ['주소', search.parcel || ''], ['전체 면적(m²)', info.resultTotal || 0]];
+  var summary = [['NEINS 환경성평가 분석 결과'], [], ['주소', search.parcel || ''], ['전체 면적(m²)', neinsTotal(info)]];
   var ws1 = XLSX.utils.aoa_to_sheet(summary);
   XLSX.utils.book_append_sheet(wb, ws1, '요약');
 
