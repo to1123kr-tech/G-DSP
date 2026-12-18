@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>🌳 국토환경성평가 × 경사도 (테스트)</title>
+<title>🌳 국토환경성평가 × 경사도</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -80,7 +80,6 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
 <body>
 <div class="top">
   <b>🌳 국토환경성평가 × 경사도</b>
-  <span class="tag">테스트</span>
   <span class="hint noprint" style="margin-left:auto">오른쪽 지도에서 필지를 누르면 지번이 들어갑니다</span>
   <a href="popup_env_map.html" target="_blank" class="btn noprint" style="text-decoration:none;font-size:12px;padding:5px 10px">↗ 지도 새 창</a>
 </div>
@@ -140,6 +139,12 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
     <table id="resTable"></table>
     <div class="src" id="resSrc"></div>
     <div id="envMapBox" style="margin-top:16px;display:none">
+      <!-- 등급 경계 방식 — 각(NEINS 격자 계단 그대로) / 직선(분할측량용, 면적은 NEINS 값에 맞춤). 도면 ①②·DXF 모두 -->
+      <div class="row noprint" style="gap:6px;margin-bottom:10px">
+        <label style="min-width:0;color:var(--txt);font-weight:600">등급 경계선</label>
+        <button class="btn pri" id="bmStep" onclick="envBoundMode('step')">각 — 원본 계단 (NEINS 5m 격자)</button>
+        <button class="btn" id="bmLine" onclick="envBoundMode('line')">직선 — 분할측량용</button>
+      </div>
       <h2>도면 ① 등급도면 — 등급지별 색 · 면적</h2>
       <div id="envMapGrade" style="background:#fff;border-radius:8px;overflow:hidden"></div>
       <div class="row noprint" style="margin-top:8px">
@@ -1018,9 +1023,10 @@ async function envGradeMap(siteMP, geo, classes){
   rects.forEach(function(r){
     (byG[r.g] = byG[r.g] || []).push([[[r.a, r.q1], [r.b, r.q1], [r.b, r.q0], [r.a, r.q0], [r.a, r.q1]]]);
   });
-  var geom = {}, area = {};
+  var geom = {}, area = {}, raw = {};
   Object.keys(byG).forEach(function(g){
     var u = polygonClipping.union.apply(null, byG[g]).map(function(poly){ return poly.map(function(rg){ return rg.map(loc); }); });
+    raw[g] = u;          /* 부지로 자르기 전 계단 경계 — 직선 경계 만들 때 씀 (envStraighten) */
     geom[g] = polygonClipping.intersection(u, siteMP);
     area[g] = envMultiArea(geom[g]);
     if(area[g] < 0.5){ delete geom[g]; delete area[g]; }
@@ -1030,7 +1036,130 @@ async function envGradeMap(siteMP, geo, classes){
   var steep = classes.filter(function(x){ return x.cl.lo >= 15 && x.geom && x.area > 0.01; }).map(function(x){ return x.geom; });
   var steepG = steep.length ? polygonClipping.union.apply(null, steep) : [];
   var over = (geom[2] && steepG.length) ? polygonClipping.intersection(geom[2], steepG) : [];
-  return { geom:geom, area:area, steep:steepG, over:over, overArea:over.length ? envMultiArea(over) : 0, nRect:rects.length };
+  var overArea = over.length ? envMultiArea(over) : 0;
+  return { geom:geom, area:area, steep:steepG, over:over, overArea:overArea, nRect:rects.length, raw:raw, site:siteMP,
+           mode:'step', step:{ geom:geom, area:area, over:over, overArea:overArea } };
+}
+
+/* ══════════ 6-3. 등급 경계 '직선' (2026-12-18 사용자 요청) ══════════
+   분할측량은 NEINS 격자 계단선대로 할 수 없다 → 2·3등급 경계를 직선으로.
+   ① 계단 고리에서 일직선 꼭짓점 제거 → ② 변마다 중간점을 이음(계단이 비스듬한 선이 됨, 양쪽이 긴 진짜 모서리는 남김)
+   ③ 곧은 구간 합치기(더글라스-포이커, 허용 = 격자 반 칸) → ④ 경계를 평행으로 밀어 등급 면적 = NEINS 값(면적표 ÷ 보정계수)
+   등급끼리 빈틈·겹침이 없게: 2등급부터 차례로 부지에서 떼어 가고, 마지막 등급이 나머지를 가진다.
+   중첩지(경사도 격자)는 사각형 그대로 — 2등급 직선 경계에서만 잘린다 (사용자 확인) */
+var ENV_CELL = 5;                                   /* NEINS 등급 격자 한 칸(m) */
+function envDP(pts, tol){                           /* 열린 선 더글라스-포이커 */
+  if(pts.length < 3) return pts.slice();
+  var keep = pts.map(function(){ return false; }); keep[0] = keep[pts.length - 1] = true;
+  var st = [[0, pts.length - 1]];
+  while(st.length){
+    var s = st.pop(), a = s[0], b = s[1], A = pts[a], B = pts[b], dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy), mi = -1, md = 0;
+    for(var i = a + 1; i < b; i++){
+      var d = L ? Math.abs(dy * (pts[i][0] - A[0]) - dx * (pts[i][1] - A[1])) / L : Math.hypot(pts[i][0] - A[0], pts[i][1] - A[1]);
+      if(d > md){ md = d; mi = i; }
+    }
+    if(mi > 0 && md > tol){ keep[mi] = true; st.push([a, mi], [mi, b]); }
+  }
+  return pts.filter(function(p, i){ return keep[i]; });
+}
+function envStraightRing(rg){
+  var r = rg.slice(), f = r[0], l = r[r.length - 1];
+  if(r.length > 1 && f[0] === l[0] && f[1] === l[1]) r.pop();
+  r = r.filter(function(p, i){                      /* ① 일직선 꼭짓점 제거 */
+    var a = r[(i - 1 + r.length) % r.length], b = r[(i + 1) % r.length];
+    return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 1e-6;
+  });
+  if(r.length < 4) return null;
+  var LONG = 4 * ENV_CELL, out = [];                /* ② 중간점 (양쪽 변이 20m 이상인 진짜 모서리는 남김) */
+  for(var i = 0; i < r.length; i++){
+    var o = r[(i - 1 + r.length) % r.length], p = r[i], q = r[(i + 1) % r.length];
+    if(Math.hypot(p[0] - o[0], p[1] - o[1]) >= LONG && Math.hypot(q[0] - p[0], q[1] - p[1]) >= LONG) out.push(p);
+    out.push([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]);
+  }
+  var n = out.length, i1 = 0, far = -1;             /* ③ 닫힌 고리 DP — 가장 먼 점에서 둘로 나눠 */
+  for(var k = 1; k < n; k++){ var dd = Math.hypot(out[k][0] - out[0][0], out[k][1] - out[0][1]); if(dd > far){ far = dd; i1 = k; } }
+  var tol = ENV_CELL / 2;
+  var res = envDP(out.slice(0, i1 + 1), tol).concat(envDP(out.slice(i1).concat([out[0]]), tol).slice(1));
+  return res.length >= 4 && Math.abs(envRingArea(res)) > ENV_CELL * ENV_CELL / 2 ? res : null;
+}
+function envStraightMP(mp){
+  var out = [];
+  mp.forEach(function(poly){
+    var ex = envStraightRing(poly[0]); if(!ex) return;
+    out.push([ex].concat(poly.slice(1).map(envStraightRing).filter(Boolean)));
+  });
+  try{ return polygonClipping.union.apply(null, out.map(function(pl){ return [pl]; })); }   /* 꼬인 곳 정리 */
+  catch(e){ return out; }
+}
+/* 다각형을 t(m)만큼 평행 이동 — +면 넓어짐. 꼭짓점마다 두 변 법선의 이등분선으로 (각진 곳은 3배까지만) */
+function envOffsetPoly(poly, t){
+  return poly.map(function(rg, k){
+    var r = rg.slice(), f = r[0], l = r[r.length - 1];
+    if(f[0] === l[0] && f[1] === l[1]) r.pop();
+    var n = r.length, sgn = (envRingArea(r) > 0 ? 1 : -1) * (k === 0 ? 1 : -1);
+    var res = r.map(function(p, i){
+      var a = r[(i - 1 + n) % n], b = r[(i + 1) % n];
+      var l1 = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1, l2 = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1;
+      var n1 = [(p[1] - a[1]) / l1, -(p[0] - a[0]) / l1], n2 = [(b[1] - p[1]) / l2, -(b[0] - p[0]) / l2];
+      var nx = n1[0] + n2[0], ny = n1[1] + n2[1], ln = Math.hypot(nx, ny);
+      if(ln < 1e-9){ nx = n1[0]; ny = n1[1]; ln = 1; }
+      nx /= ln; ny /= ln;
+      var m = t / Math.max(nx * n1[0] + ny * n1[1], 1 / 3);
+      return [p[0] + sgn * nx * m, p[1] + sgn * ny * m];
+    });
+    res.push(res[0]);
+    return res;
+  });
+}
+/* 직선 다각형을 평행 이동해 (부지 남은 곳 ∩ 다각형) 면적 = target 이 되는 t 찾기 (이분법, ±격자 한 칸) */
+function envFitArea(mp, clip, target){
+  function at(t){
+    try{
+      var g = polygonClipping.intersection(mp.map(function(pl){ return envOffsetPoly(pl, t); }), clip);
+      return { g:g, a:envMultiArea(g), t:t };
+    }catch(e){ return null; }
+  }
+  var best = at(0); if(!best) return null;
+  var lo = at(-ENV_CELL), hi = at(ENV_CELL);
+  if(lo && target <= lo.a) return lo;
+  if(hi && target >= hi.a) return hi;
+  var a = -ENV_CELL, b = ENV_CELL;
+  for(var it = 0; it < 40 && Math.abs(best.a - target) > 0.01; it++){
+    var mid = at((a + b) / 2); if(!mid) break;
+    if(mid.a < target) a = mid.t; else b = mid.t;
+    best = mid;
+  }
+  return best;
+}
+function envStraighten(m, R){
+  if(m.line) return m.line;
+  var present = Object.keys(m.step.geom).map(Number);
+  var order = present.filter(function(g){ return g === 2; })
+    .concat(present.filter(function(g){ return g !== 2; }).sort(function(a, b){ return m.step.area[b] - m.step.area[a]; }));
+  var remain = m.site, geom = {}, shift = {};
+  order.forEach(function(g, i){
+    if(i === order.length - 1){ geom[g] = remain; return; }          /* 마지막 등급 = 남은 부지 전부 */
+    var st = envStraightMP(m.raw[g]);
+    var f = st.length ? envFitArea(st, remain, R.sumG[g] / R.K) : null;
+    if(!f){ geom[g] = polygonClipping.intersection(m.step.geom[g], remain); shift[g] = null; }   /* 실패하면 그 등급만 계단 */
+    else { geom[g] = f.g; shift[g] = f.t; }
+    remain = polygonClipping.difference(remain, geom[g]);
+  });
+  var area = {};
+  Object.keys(geom).forEach(function(g){ area[g] = envMultiArea(geom[g]); if(area[g] < 0.5){ delete geom[g]; delete area[g]; } });
+  area[2] = area[2] || 0;
+  var over = (geom[2] && m.steep.length) ? polygonClipping.intersection(geom[2], m.steep) : [];
+  m.line = { geom:geom, area:area, over:over, overArea:over.length ? envMultiArea(over) : 0, shift:shift };
+  return m.line;
+}
+/* 경계 방식 바꾸기 — 도면 ①②·DXF 모두 이 결과로 */
+function envBoundMode(mode){
+  var R = ENV.result, m = R && R.map; if(!m) return;
+  var set = mode === 'line' ? envStraighten(m, R) : m.step;
+  m.mode = mode; m.geom = set.geom; m.area = set.area; m.over = set.over; m.overArea = set.overArea;
+  document.getElementById('bmStep').classList.toggle('pri', mode !== 'line');
+  document.getElementById('bmLine').classList.toggle('pri', mode === 'line');
+  envMapRender();
 }
 
 /* 조각별 면적 글자 — 조각 도면면적 ÷ 등급 도면면적 × 면적표 합계 로 나눠서, 조각 합 = 면적표 값이 되게 한다 (면적 보정과 같은 방식) */
@@ -1091,12 +1220,18 @@ function envMapRender(){
   box.style.display = 'block';
   document.getElementById('envMapGrade').innerHTML = envMapSvg('grade');
   document.getElementById('envMapOver').innerHTML = envMapSvg('over');
-  var g = m.area, K = R.K;
+  var g = m.area, K = R.K, line = m.mode === 'line';
+  document.getElementById('bmStep').classList.toggle('pri', !line);
+  document.getElementById('bmLine').classList.toggle('pri', line);
+  var sh = line && m.line ? Object.keys(m.line.shift).map(function(k){ var t = m.line.shift[k]; return k + '등급 ' + (t == null ? '계단 유지(직선 실패)' : (t >= 0 ? '+' : '') + t.toFixed(2) + 'm'); }).join(' · ') : '';
   document.getElementById('envMapNote').innerHTML =
     '도면 면적(보정 후): 2등급 ' + envFmt(g[2] * K) + ' · 3등급 ' + envFmt((g[3] || 0) * K)
     + (g[1] ? ' · <span class="err">1등급 ' + envFmt(g[1] * K) + '</span>' : '') + ((g[4] || g[5]) ? ' · 4·5등급 ' + envFmt(((g[4] || 0) + (g[5] || 0)) * K) : '')
     + ' · 중첩지(2등급 × 15°↑) ' + envFmt(m.overArea * K) + '㎡<br>'
-    + '등급 자료가 5m 격자라 경계가 계단 모양이고 도면 면적은 면적표와 몇 ㎡ 다릅니다. <b>도면 글자 면적은 면적표 합계에 맞춰 조각별로 나눈 값</b>입니다 (조각 합 = 면적표).';
+    + (line
+      ? '<b>직선 경계</b>: NEINS 격자 계단의 중간점을 잇고 곧은 구간을 합친 뒤, 경계를 평행으로 밀어 등급 면적을 NEINS 값에 맞췄습니다 (' + sh + '). 중첩지는 경사도 격자 그대로이고 직선 경계에서만 잘립니다.'
+      : '등급 자료가 5m 격자라 경계가 계단 모양이고 도면 면적은 면적표와 몇 ㎡ 다릅니다.')
+    + ' <b>도면 글자 면적은 면적표 합계에 맞춰 조각별로 나눈 값</b>입니다 (조각 합 = 면적표).';
 }
 
 /* SVG — 흰 바탕 (인쇄·첨부용). kind: 'grade' 도면① 등급도면 / 'over' 도면② 2등급지 중첩도면 */
@@ -1132,6 +1267,7 @@ function envMapSvg(kind){
     if(m.geom[2]) o += '<path d="' + path(m.geom[2]) + '" fill="none" stroke="#0050d0" stroke-width="2.6" fill-rule="evenodd"/>';
   }
   o += '<path d="' + path([[site]]) + '" fill="none" stroke="#000" stroke-width="2.4"/>';
+  o += '<text x="14" y="22" font-size="12" fill="#333">등급 경계: ' + (m.mode === 'line' ? '직선 정리 (NEINS 격자 경계 → 직선, 면적은 NEINS 값에 맞춤)' : 'NEINS 5m 격자 그대로') + '</text>';
   /* 조각별 면적 글자 (흰 테두리로 빗금 위에서도 읽히게) */
   function label(pc, txt, col){
     var fs = Math.max(10, Math.min(16, pc.room * s * 0.7));
@@ -1197,7 +1333,7 @@ function envMapPng(kind){
   im.onload = function(){
     var cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
     var c = cv.getContext('2d'); c.scale(2, 2); c.drawImage(im, 0, 0, w, h);
-    cv.toBlob(function(b){ envSaveBlob(b, envFileBase() + (kind === 'grade' ? '_등급도면.png' : '_중첩도면.png')); }, 'image/png');
+    cv.toBlob(function(b){ envSaveBlob(b, envFileBase() + (kind === 'grade' ? '_등급도면' : '_중첩도면') + (ENV.result.map.mode === 'line' ? '_직선' : '') + '.png'); }, 'image/png');
   };
   im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.replace('width="100%"', 'width="' + w + '" height="' + h + '"'));
 }
@@ -1237,7 +1373,7 @@ function envMapDxf(real){
   [1, 2, 3, 4, 5].forEach(function(g){ (lab[g] || []).forEach(function(pc){ txt(pc, g + '등급 ' + envFmt(pc.area) + '㎡', COL[g]); }); });
   (lab.over || []).forEach(function(pc){ txt(pc, '중첩 ' + envFmt(pc.area) + '㎡', '6'); });
   o.push('0', 'ENDSEC', '0', 'EOF');
-  envSaveBlob(new Blob([o.join('\r\n') + '\r\n'], { type:'application/dxf' }), envFileBase() + (real ? '_등급경계_실좌표.dxf' : '_등급경계_외주도면좌표.dxf'));
+  envSaveBlob(new Blob([o.join('\r\n') + '\r\n'], { type:'application/dxf' }), envFileBase() + (m.mode === 'line' ? '_직선' : '_계단') + (real ? '_등급경계_실좌표.dxf' : '_등급경계_외주도면좌표.dxf'));
 }
 
 /* ══════════ 7. 엑셀 ══════════ */
