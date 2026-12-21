@@ -31,6 +31,14 @@ body{height:100vh;display:flex;flex-direction:column}
 /* 지도 끄기 — 경사도 자료가 왔을 땐 지도 없이 왼쪽만 넓게 (사용자 12-21) */
 body.nomap .mapside,body.nomap #mapHint{display:none}
 body.nomap .wrap{flex:1}
+/* 등급 경계선 각/직선 고르기 — 딱 봐도 보이게 (사용자 12-21) */
+.bmBox{border:2px solid var(--warn);background:rgba(255,209,102,.08);border-radius:10px;padding:12px 14px;margin-bottom:14px}
+.bmTitle{font-size:15px;font-weight:700;color:var(--warn);margin-bottom:10px}
+.bmTitle span{font-size:12px;font-weight:400;color:var(--dim)}
+.bmBtns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.bmBtns .btn{padding:12px 14px;font-size:17px;font-weight:700}
+.bmBtns .btn.pri{box-shadow:0 0 0 3px rgba(54,207,201,.6)}
+.bmBtns .btn.pri::before{content:'✔ '}
 /* 경사도 파일 놓는 칸 — 눈에 보이게 */
 #dropZone{display:block;border:2px dashed rgba(54,207,201,.45);border-radius:8px;padding:12px;text-align:center;color:var(--dim);font-size:12.5px;cursor:pointer;margin-bottom:6px}
 #dropZone b{color:var(--pri)}
@@ -95,7 +103,7 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
     <h2>① 위치 · 분석</h2>
     <div class="row">
       <label>지번</label>
-      <input type="text" id="envAddr" oninput="ENV.sel = null" onchange="envMapGoto(this.value); envPlaceFix(this.value)">
+      <input type="text" id="envAddr" placeholder="주소를 입력하세요" oninput="ENV.sel = null" onchange="envMapGoto(this.value); envPlaceFix(this.value)">
     </div>
     <div class="row">
       <label>대장면적(㎡)</label>
@@ -144,10 +152,14 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
     <div class="src" id="resSrc"></div>
     <div id="envMapBox" style="margin-top:16px;display:none">
       <!-- 등급 경계 방식 — 각(NEINS 격자 계단 그대로) / 직선(분할측량용, 면적은 NEINS 값에 맞춤). 도면 ①②·DXF 모두 -->
-      <div class="row noprint" style="gap:6px;margin-bottom:10px">
-        <label style="min-width:0;color:var(--txt);font-weight:600">등급 경계선</label>
-        <button class="btn pri" id="bmStep" onclick="envBoundMode('step')">각 — 원본 계단 (NEINS 5m 격자)</button>
-        <button class="btn" id="bmLine" onclick="envBoundMode('line')">직선 — 분할측량용</button>
+      <!-- 눈에 띄게 (사용자 12-21: "알고 있어서 찾았지 일반적으로는 안 보일 것") -->
+      <div class="bmBox noprint">
+        <!-- 글자는 "각 / 직선"만 (사용자 12-21: 다른 문구 삭제) -->
+        <div class="bmTitle">📐 등급 경계선</div>
+        <div class="bmBtns">
+          <button class="btn pri" id="bmStep" onclick="envBoundMode('step')">각</button>
+          <button class="btn" id="bmLine" onclick="envBoundMode('line')">직선</button>
+        </div>
       </div>
       <h2>도면 ① 등급도면 — 등급지별 색 · 면적</h2>
       <div id="envMapGrade" style="background:#fff;border-radius:8px;overflow:hidden"></div>
@@ -507,7 +519,7 @@ function envPlaceYes(){
 /* 「아니요」 → 이 자리에서 바로 지번 입력 + 확인 (사용자 12-21) */
 function envPlaceNo(){
   document.getElementById('placeBox').innerHTML = '<div class="q">✏️ 실제 지번을 입력하세요</div>'
-    + '<div class="btns"><input type="text" id="placeAddr" placeholder="예: 독정리 산128-2" onkeydown="if(event.key===\'Enter\')envPlaceOk()">'
+    + '<div class="btns"><input type="text" id="placeAddr" placeholder="주소를 입력하세요" onkeydown="if(event.key===\'Enter\')envPlaceOk()">'
     + '<button class="btn pri" onclick="envPlaceOk()">확인</button></div>'
     + '<div class="hint">입력한 지번 주변 지적과 부지 모양을 맞춰 아래 지도를 제자리로 옮깁니다. (근처 아무 필지여도 됩니다)</div>';
   document.getElementById('placeAddr').focus();
@@ -1315,7 +1327,7 @@ function envMapSvg(kind){
     if(m.geom[2]) o += '<path d="' + path(m.geom[2]) + '" fill="none" stroke="#0050d0" stroke-width="2.6" fill-rule="evenodd"/>';
   }
   o += '<path d="' + path([[site]]) + '" fill="none" stroke="#000" stroke-width="2.4"/>';
-  o += '<text x="14" y="22" font-size="12" fill="#333">등급 경계: ' + (m.mode === 'line' ? '직선 정리 (NEINS 격자 경계 → 직선, 면적은 NEINS 값에 맞춤)' : 'NEINS 5m 격자 그대로') + '</text>';
+  o += '<text x="14" y="22" font-size="12" fill="#333">등급 경계: ' + (m.mode === 'line' ? '직선' : '각') + '</text>';
   /* 조각별 면적 글자 (흰 테두리로 빗금 위에서도 읽히게) */
   function label(pc, txt, col){
     var fs = Math.max(10, Math.min(16, pc.room * s * 0.7));
