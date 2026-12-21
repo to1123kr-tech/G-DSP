@@ -28,6 +28,9 @@ body{height:100vh;display:flex;flex-direction:column}
 .mapside{flex:1;min-width:0;border-left:1px solid var(--line);background:#0b0e16}
 .mapside iframe{width:100%;height:100%;border:0;display:block}
 @media(max-width:1100px){body{height:auto;display:block}.split{display:block}.mapside{height:75vh;border-left:0;border-top:1px solid var(--line)}}
+/* 지도 끄기 — 경사도 자료가 왔을 땐 지도 없이 왼쪽만 넓게 (사용자 12-21) */
+body.nomap .mapside,body.nomap #mapHint{display:none}
+body.nomap .wrap{flex:1}
 /* 경사도 파일 놓는 칸 — 눈에 보이게 */
 #dropZone{display:block;border:2px dashed rgba(54,207,201,.45);border-radius:8px;padding:12px;text-align:center;color:var(--dim);font-size:12.5px;cursor:pointer;margin-bottom:6px}
 #dropZone b{color:var(--pri)}
@@ -80,8 +83,9 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
 <body>
 <div class="top">
   <b>🌳 국토환경성평가 × 경사도</b>
-  <span class="hint noprint" style="margin-left:auto">오른쪽 지도에서 필지를 누르면 지번이 들어갑니다</span>
-  <a href="popup_env_map.html" target="_blank" class="btn noprint" style="text-decoration:none;font-size:12px;padding:5px 10px">↗ 지도 새 창</a>
+  <span class="hint noprint" id="mapHint" style="margin-left:auto">오른쪽 지도에서 필지를 누르면 지번이 들어갑니다</span>
+  <a href="popup_env_map.html" target="_blank" class="btn noprint" style="text-decoration:none;font-size:12px;padding:5px 10px;margin-left:auto">↗ 지도 새 창</a>
+  <button class="btn noprint" id="mapToggle" onclick="envMapShow(document.body.classList.contains('nomap'))" style="font-size:12px;padding:5px 10px">지도 끄기</button>
 </div>
 <div class="split">
 <div class="wrap">
@@ -91,7 +95,7 @@ details summary{cursor:pointer;color:var(--pri);font-size:12.5px;margin-bottom:6
     <h2>① 위치 · 분석</h2>
     <div class="row">
       <label>지번</label>
-      <input type="text" id="envAddr" oninput="ENV.sel = null" onchange="envMapGoto(this.value)">
+      <input type="text" id="envAddr" oninput="ENV.sel = null" onchange="envMapGoto(this.value); envPlaceFix(this.value)">
     </div>
     <div class="row">
       <label>대장면적(㎡)</label>
@@ -221,6 +225,13 @@ function envGo(){
   if(ENV.dxf && ENV.dxfOk && !ENV.dxf.auto) return envRun();
   envAuto();
 }
+/* 오른쪽 지도 켜기/끄기 — 고른 상태는 이 브라우저에 기억 */
+function envMapShow(on){
+  document.body.classList.toggle('nomap', !on);
+  document.getElementById('mapToggle').textContent = on ? '지도 끄기' : '지도 켜기';
+  try{ localStorage.setItem('gdsp_env_nomap', on ? '0' : '1'); }catch(e){}
+}
+try{ if(localStorage.getItem('gdsp_env_nomap') === '1') envMapShow(false); }catch(e){}
 /* 지번을 넣으면 오른쪽 지도도 그 필지로 (지도가 필지를 고르면 대장면적까지 다시 넘어온다) */
 function envMapGoto(q){
   q = String(q || '').trim(); if(!q) return;
@@ -393,7 +404,10 @@ function envLoadText(text, name){
     ENV.daejangTouched = false;
     dj.value =a.AREA ? parseFloat(a.AREA).toFixed(2) : d.siteArea ? d.siteArea.toFixed(2) : '';
     ENV.dxfOk = ok;
-    if(ok) envGuessPlace();
+    /* 지번을 먼저 써 놓고 파일을 올렸으면 "여기가 맞나요?" 없이 그 지번에 바로 맞춘다 (사용자 12-21) */
+    var typed = document.getElementById('envAddr').value.trim();
+    if(ok && typed){ ENV.guess = null; envPlaceFix(typed); }
+    else if(ok) envGuessPlace();
   }catch(e){
     console.error(e);
     msg.innerHTML = '<span class="err">DXF 해석 실패: ' + e.message + '</span>';
@@ -478,7 +492,8 @@ async function envGuessPlace(){
     var pr = hit.properties || {}, addr = pr.addr || pr.jibun;
     ENV.guess = { addr:addr, match:n };
     var good = n >= Math.min(3, d.site.length);
-    box.innerHTML = '<div class="q">📍 이 도면은 <span style="color:#7dd3fc">' + envEsc(addr) + '</span>' + (pr.addr ? '' : ' 부근') + ' 에 있어요. 여기가 맞나요?</div>'
+    box.innerHTML = '<div class="q">📍 ' + (good ? '이 도면은 <span style="color:#7dd3fc">' + envEsc(addr) + '</span>' + (pr.addr ? '' : ' 부근') + ' 에 있어요. 여기가 맞나요?'
+                                         : '도면 좌표 자리는 <span style="color:#7dd3fc">' + envEsc(addr) + '</span> 이지만, 옮겨진 도면 같아요. 실제 지번이 맞나요?') + '</div>'
       + '<div class="hint">' + (good ? '✅ 부지 꼭짓점 ' + n + '/' + d.site.length + '개가 지적과 딱 맞습니다 (아래 지도 파란선).'
                                      : '⚠ 부지 꼭짓점이 지적과 맞지 않아요 (' + n + '/' + d.site.length + ') — 작업 중 도면이 옮겨졌을 수 있어요. 아래 지도에서 확인하고, 다르면 「아니요」.') + '</div>'
       + '<div class="btns"><button class="btn pri" onclick="envPlaceYes()">예, 맞아요</button><button class="btn" onclick="envPlaceNo()">아니요 — 주소 입력</button></div>';
@@ -489,9 +504,42 @@ function envPlaceYes(){
   document.getElementById('envAddr').value = g.addr;
   document.getElementById('placeBox').innerHTML = '✅ <b>' + envEsc(g.addr) + '</b> — 지번 칸에 넣었어요. 「계산하기」를 누르세요.';
 }
+/* 「아니요」 → 이 자리에서 바로 지번 입력 + 확인 (사용자 12-21) */
 function envPlaceNo(){
-  var el = document.getElementById('envAddr'); el.value = ''; el.focus();
-  document.getElementById('placeBox').innerHTML = '✏️ <b>지번을 입력</b>하세요 — 입력한 주소 주변 지적과 부지 모양을 맞춰 위치를 찾습니다. (근처 아무 필지여도 됩니다)';
+  document.getElementById('placeBox').innerHTML = '<div class="q">✏️ 실제 지번을 입력하세요</div>'
+    + '<div class="btns"><input type="text" id="placeAddr" placeholder="예: 독정리 산128-2" onkeydown="if(event.key===\'Enter\')envPlaceOk()">'
+    + '<button class="btn pri" onclick="envPlaceOk()">확인</button></div>'
+    + '<div class="hint">입력한 지번 주변 지적과 부지 모양을 맞춰 아래 지도를 제자리로 옮깁니다. (근처 아무 필지여도 됩니다)</div>';
+  document.getElementById('placeAddr').focus();
+}
+function envPlaceOk(){
+  var v = document.getElementById('placeAddr').value.trim();
+  if(!v){ document.getElementById('placeAddr').focus(); return; }
+  document.getElementById('envAddr').value = v; ENV.sel = null;
+  envMapGoto(v); envPlaceFix(v);
+}
+/* 지번 입력 → 그 주변 지적에 부지 모양을 맞춰(투표) 아래 지도를 제자리로 옮겨 보여준다 (2026-12-21 사용자 요청:
+   0/12로 어긋난 독정리 도면에 지번을 넣어도 지도가 옛 자리에 그대로였음). 도면이 이미 제자리(꼭짓점 일치)면 건너뜀 */
+async function envPlaceFix(addr){
+  var d = ENV.dxf; addr = (addr || '').trim();
+  if(!d || !d.site || !addr) return;
+  if(d.real && ENV.guess && ENV.guess.match >= Math.min(3, d.site.length)) return;
+  var box = document.getElementById('placeBox'); box.style.display = 'block';
+  box.innerHTML = '📍 <b>' + envEsc(addr) + '</b> 주변 지적과 부지 모양을 맞추는 중…';
+  try{
+    var geo = await envGeoref(d.site, addr);
+    var sure = geo.votes >= 10 && geo.votes >= geo.second * 3;
+    var fc = await pmShowSite(geo.dx, geo.dy), V = [];
+    (fc && fc.features || []).forEach(function(f){
+      var g = f.geometry; if(!g) return;
+      var polys = g.type === 'MultiPolygon' ? g.coordinates : g.type === 'Polygon' ? [g.coordinates] : [];
+      polys.forEach(function(pl){ pl.forEach(function(rg){ rg.forEach(function(p){ V.push(proj4('EPSG:4326', 'EPSG:5186', p)); }); }); });
+    });
+    var n = d.site.filter(function(p){ return V.some(function(q){ return Math.abs(q[0] - p[0] - geo.dx) < 0.3 && Math.abs(q[1] - p[1] - geo.dy) < 0.3; }); }).length;
+    var mv = Math.hypot(geo.dx, geo.dy);
+    box.innerHTML = (sure ? '✅ ' : '⚠ ') + '<b>' + envEsc(geo.addr || addr) + '</b> ' + (mv < 1 ? '제자리 확인 — 도면 좌표 그대로' : '자리로 옮겼어요 — 이동 ' + (mv / 1000).toFixed(2) + 'km') + ' · 부지 꼭짓점 '
+      + n + '/' + d.site.length + '개 지적과 일치' + (sure ? '. 아래 지도 확인 후 「분석」을 누르세요.' : ' — 확신 낮음, 지번을 다시 확인하세요.');
+  }catch(e){ console.error(e); box.innerHTML = '⚠ ' + envEsc(e.message || '위치 맞춤 실패') + ' — 지번을 확인하세요.'; }
 }
 
 /* AutoSlope DXF 해석 — 필요한 것만: ATTRIB / 레이어 1 폴리라인 / S000~S040 해치 */
