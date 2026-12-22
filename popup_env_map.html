@@ -526,7 +526,7 @@ function slopeParcels(R){
     var big = p.coords[0], ba = 0;
     p.coords.forEach(function(poly){ var a = ringArea(to5186(poly[0])); if(a > ba){ ba = a; big = poly; } });
     var ring = to5186(big[0]); var f = ring[0], l = ring[ring.length - 1]; if(f[0] === l[0] && f[1] === l[1]) ring.pop();
-    return { jibun:p.jibun, pnu:p.pnu || null, ring:ring.map(function(c){ return { x:c[0], y:c[1] }; }) };
+    return { jibun:p.jibun, pnu:p.pnu || null, addr:p.addr || null, ring:ring.map(function(c){ return { x:c[0], y:c[1] }; }) };
   });
 }
 function mSlope(){

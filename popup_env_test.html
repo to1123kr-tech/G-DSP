@@ -308,9 +308,21 @@ window.addEventListener('message', function(ev){
   var m = ev.data || {};
   if(m.type === 'gdsp_env_sel' && m.parcels && m.parcels.length){
     ENV.sel = m;
-    document.getElementById('envAddr').value = m.addr || '';
+    /* 지도에서 누른 필지 → 주소 칸에 (사용자 12-21: "주소 추가 누르고 오른쪽 지도 찍으면"):
+       빈 주소 칸이 있으면 거기에, 「여러 필지」로 고른 건 칸을 늘려서 전부. 이미 있는 주소는 건너뜀.
+       칸이 다 차 있으면 한 필지 클릭은 목록을 안 건드림(정보만 보기) */
+    var norm = function(t){ return envJibun(t).replace(/\s|번지$/g, ''); };
+    var have = envAddrs().map(norm), added = 0, multi = m.parcels.length > 1;
+    m.parcels.map(function(p){ return p.addr || (m.parcels.length === 1 ? m.addr : p.jibun); }).forEach(function(a){
+      if(!a || have.indexOf(norm(a)) >= 0) return;
+      var empty = [document.getElementById('envAddr')].concat(Array.prototype.slice.call(document.querySelectorAll('.envAddrX'))).filter(function(i){ return !i.value.trim(); })[0];
+      if(empty) empty.value = envJibun(a); else if(multi) envAddrAdd(envJibun(a)); else return;
+      have.push(norm(a)); added++;
+    });
     if(m.daejang > 0 && !ENV.dxfOk){ document.getElementById('envDaejang').value = m.daejang; ENV.daejangTouched = false; }
-    document.getElementById('goHint').textContent = '지도에서 ' + m.parcels.length + '필지 선택됨 — 「분석」을 누르세요';
+    document.getElementById('goHint').textContent = added ? '지도에서 고른 필지 ' + added + '개를 주소 칸에 넣었어요'
+      : have.length ? '이미 주소 칸에 있거나 칸이 다 찼어요 — 「＋ 주소 추가」를 누른 뒤 지도에서 필지를 누르세요' : '';
+    if(added) envPreSoon();
   }
   if(m.type === 'gdsp_slope_result') envSlopeResult(m);
 });
@@ -461,7 +473,7 @@ function envLoadText(text, name){
   var msg = document.getElementById('fileMsg');
   try{
     var d = envParseDxf(text);
-    ENV.dxf = d; ENV.fileName = name;
+    ENV.dxf = d; ENV.fileName = name; ENV.preGeo = null; ENV.pre = null;
     var a = d.attrs, nH = d.hatches.length;
     var ok = d.site && (a.AREA || nH);
     msg.innerHTML = (ok ? '<span class="okc">✅ 읽음</span>' : '<span class="err">⚠ 경사도 정보가 부족해요</span>')
@@ -656,9 +668,14 @@ async function envPre(){
   document.getElementById('preCard').style.display = '';
   document.getElementById('preBody').innerHTML = ''; document.getElementById('preBtns').style.display = 'none';
   function log(t){ if(seq === ENV.preSeq) msg.innerHTML = '⏳ ' + envEsc(t); }
+  /* 위치 질문 상자는 지번이 들어왔으면 닫음 (예전 안내가 남아 헷갈렸음) */
+  if(addrs.length) document.getElementById('placeBox').style.display = 'none';
   try{
     var siteMP = [[d.site].concat(d.holes || [])];
-    var geo = await envLocate(d, addrs[0], log);
+    /* 주소만 추가·삭제했으면(파일·첫 지번 그대로) 위치 맞춤은 다시 안 함 */
+    var gk = ENV.fileName + '#' + (addrs[0] || '');
+    var geo = ENV.preGeo && ENV.preGeo.k === gk ? ENV.preGeo.geo : await envLocate(d, addrs[0], log);
+    ENV.preGeo = { k:gk, geo:geo };
     if(seq !== ENV.preSeq) return;
     await pmShowSite(geo.dx, geo.dy).catch(function(){});
     var rows = await envParcelRows(siteMP, geo, addrs, log);
